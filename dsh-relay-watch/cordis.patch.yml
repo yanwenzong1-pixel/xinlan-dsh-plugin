@@ -10,6 +10,12 @@
         self: 'A'
         pollMs: 5000
         maxRetry: 6
+        autoWake: true
+        # 2026-10-20 用户裁决「开启（推荐）」：连 self（A）一起自动唤醒。
+        #   回滚：改回 false 并重启宿主（行为回到"只唤醒其它槽位、A 需手动点窗口"）。
+        wakeSelf: true
+        wakeCooldownMs: 30000
+        wakeMinAgeMs: 30000
         # ── v0.3.0（2026-10-08 用户指令）：崩溃简报改投「DSH崩溃报告统一处理」（槽位 CR）并成批投递 ──
         # crashSlot：inbox/crash-*.md 投给谁。配好之前若槽位缺失 ⇒ 自动回落投给 self(A)，不丢件。
         crashSlot: 'CR'

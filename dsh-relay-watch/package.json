@@ -1,7 +1,7 @@
 {
   "name": "@dsh-external/dsh-relay-watch",
-  "version": "0.3.0",
-  "description": "会话转发：扫描 local/protocol 目录，把 outbox/to-<槽位>-*.md 投递给对应会话；inbox/ 里的回函注入调度会话（A），崩溃简报（inbox/crash-*.md）按突发成批改投 crashSlot 槽位；带收据去重与重启恢复。",
+  "version": "0.6.1",
+  "description": "会话转发：把 outbox/to-<槽位>-*.md 投给对应会话；inbox/ 回函投给调度会话(A)；崩溃简报(inbox/crash-*.md)按突发成批改投 crashSlot；含收据去重、按需增量重扫收据、投递占位（claim-then-deliver + 陈旧自愈）、failed/ 崩溃简报自动回收（治投递盲窗，含'占位有效期间不搬动'防坏循环）。",
   "private": true,
   "type": "module",
   "main": "./lib/index.js",
