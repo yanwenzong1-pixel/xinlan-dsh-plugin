@@ -38,68 +38,68 @@ interface UsageConfig {
     alarmSettingsFile: string;
     alarmDedupeCap: number;
 }
-export declare const Config: z<Schemastery.ObjectS<{
-    apiKeyEnv: z<string, string>;
-    baseURL: z<string, string>;
-    balanceTimeoutMs: z<number, number>;
-    balanceMinIntervalMs: z<number, number>;
-    balanceTimerMs: z<number, number>;
-    tzOffsetMin: z<number, number>;
-    offPeakFactor: z<number, number>;
-    peakWindows: z<[(number | undefined)?, (number | undefined)?, ...any[]][], [(number | undefined)?, (number | undefined)?, ...any[]][]>;
-    peakWeekdays: z<number[], number[]>;
+export declare const Config: z<Schemastery.ObjectS<NoInfer<{
+    apiKeyEnv: z<string, string, "defined">;
+    baseURL: z<string, string, "defined">;
+    balanceTimeoutMs: z<number, number, "defined">;
+    balanceMinIntervalMs: z<number, number, "defined">;
+    balanceTimerMs: z<number, number, "defined">;
+    tzOffsetMin: z<number, number, "defined">;
+    offPeakFactor: z<number, number, "defined">;
+    peakWindows: z<[(number | undefined)?, (number | undefined)?, ...any[]][], [(number | undefined)?, (number | undefined)?, ...any[]][], "defined">;
+    peakWeekdays: z<number[], number[], "defined">;
     prices: z<import("@deepseek-ai/cosmokit").Dict<{
         input?: number | null | undefined;
         cacheHit?: number | null | undefined;
         output?: number | null | undefined;
-    } & import("@deepseek-ai/cosmokit").Dict, string>, import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<{
-        input: z<number, number>;
-        cacheHit: z<number, number>;
-        output: z<number, number>;
-    }>, string>>;
-    defaultPrice: z<Schemastery.ObjectS<{
-        input: z<number, number>;
-        cacheHit: z<number, number>;
-        output: z<number, number>;
-    }>, Schemastery.ObjectT<{
-        input: z<number, number>;
-        cacheHit: z<number, number>;
-        output: z<number, number>;
-    }>>;
-    statsFile: z<string, string>;
-    alarmSettingsFile: z<string, string>;
-    alarmDedupeCap: z<number, number>;
-}>, Schemastery.ObjectT<{
-    apiKeyEnv: z<string, string>;
-    baseURL: z<string, string>;
-    balanceTimeoutMs: z<number, number>;
-    balanceMinIntervalMs: z<number, number>;
-    balanceTimerMs: z<number, number>;
-    tzOffsetMin: z<number, number>;
-    offPeakFactor: z<number, number>;
-    peakWindows: z<[(number | undefined)?, (number | undefined)?, ...any[]][], [(number | undefined)?, (number | undefined)?, ...any[]][]>;
-    peakWeekdays: z<number[], number[]>;
+    } & import("@deepseek-ai/cosmokit").Dict, string>, import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
+        input: z<number, number, "plain">;
+        cacheHit: z<number, number, "plain">;
+        output: z<number, number, "plain">;
+    }>>, string>, "defined">;
+    defaultPrice: z<Schemastery.ObjectS<NoInfer<{
+        input: z<number, number, "defined">;
+        cacheHit: z<number, number, "defined">;
+        output: z<number, number, "defined">;
+    }>>, Schemastery.ObjectT<NoInfer<{
+        input: z<number, number, "defined">;
+        cacheHit: z<number, number, "defined">;
+        output: z<number, number, "defined">;
+    }>>, "defined">;
+    statsFile: z<string, string, "defined">;
+    alarmSettingsFile: z<string, string, "defined">;
+    alarmDedupeCap: z<number, number, "defined">;
+}>>, Schemastery.ObjectT<NoInfer<{
+    apiKeyEnv: z<string, string, "defined">;
+    baseURL: z<string, string, "defined">;
+    balanceTimeoutMs: z<number, number, "defined">;
+    balanceMinIntervalMs: z<number, number, "defined">;
+    balanceTimerMs: z<number, number, "defined">;
+    tzOffsetMin: z<number, number, "defined">;
+    offPeakFactor: z<number, number, "defined">;
+    peakWindows: z<[(number | undefined)?, (number | undefined)?, ...any[]][], [(number | undefined)?, (number | undefined)?, ...any[]][], "defined">;
+    peakWeekdays: z<number[], number[], "defined">;
     prices: z<import("@deepseek-ai/cosmokit").Dict<{
         input?: number | null | undefined;
         cacheHit?: number | null | undefined;
         output?: number | null | undefined;
-    } & import("@deepseek-ai/cosmokit").Dict, string>, import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<{
-        input: z<number, number>;
-        cacheHit: z<number, number>;
-        output: z<number, number>;
-    }>, string>>;
-    defaultPrice: z<Schemastery.ObjectS<{
-        input: z<number, number>;
-        cacheHit: z<number, number>;
-        output: z<number, number>;
-    }>, Schemastery.ObjectT<{
-        input: z<number, number>;
-        cacheHit: z<number, number>;
-        output: z<number, number>;
-    }>>;
-    statsFile: z<string, string>;
-    alarmSettingsFile: z<string, string>;
-    alarmDedupeCap: z<number, number>;
-}>>;
+    } & import("@deepseek-ai/cosmokit").Dict, string>, import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
+        input: z<number, number, "plain">;
+        cacheHit: z<number, number, "plain">;
+        output: z<number, number, "plain">;
+    }>>, string>, "defined">;
+    defaultPrice: z<Schemastery.ObjectS<NoInfer<{
+        input: z<number, number, "defined">;
+        cacheHit: z<number, number, "defined">;
+        output: z<number, number, "defined">;
+    }>>, Schemastery.ObjectT<NoInfer<{
+        input: z<number, number, "defined">;
+        cacheHit: z<number, number, "defined">;
+        output: z<number, number, "defined">;
+    }>>, "defined">;
+    statsFile: z<string, string, "defined">;
+    alarmSettingsFile: z<string, string, "defined">;
+    alarmDedupeCap: z<number, number, "defined">;
+}>>, "plain">;
 export declare function apply(ctx: Context, config: UsageConfig): void;
 export {};

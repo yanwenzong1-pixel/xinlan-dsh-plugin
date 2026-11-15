@@ -78,16 +78,19 @@ window.__ModuleLoader__.load({
 		//#region src/client/index.ts
 		/**
 		* @dsh-external/dsh-dialogue-alert-message — client half.
-		* A status bar above the Settings button (`sidebar.footer.action`).
-		* Polls the host status + usage APIs and plays short sounds when a dialogue
-		* completes; plays interruption alarm sounds from the host's self-contained
-		* notification service (host-side gate: total switch / mute-all / level filter
-		* / DND already applied; client only plays and acks). The wide bar shows the
-		* usage overview via the shared pure formatter: 对话: N，余额: Y.YY元
+		* A status bar above the Settings button (`sidebar.footer.action`). Consumes the
+		* host push topics over the connection transport (status/usage/alarm) and keeps
+		* a 45s HTTP fallback, with a short backoff bootstrap when the first read fails
+		* during a host restart; plays short sounds when a dialogue completes; plays
+		* interruption alarm sounds from the host's self-contained notification service
+		* (host-side gate: total switch / mute-all / level filter / DND already applied;
+		* client only plays and acks). The wide bar shows the usage overview via the
+		* shared pure formatter: 对话: N，余额: Y.YY元
 		* (tabular-nums; '--' while unknown/failed; 「当日: X.XX元」已于 v0.2.2 按要求下屏). The collapsed
 		* icon button keeps its original behavior. No other plugin is involved (v0.2.1).
 		*/
-		const inject = ["slots"];
+		let connectionService;
+		const inject = ["slots", "connection"];
 		const STATUS_URL = "/@dsh-external/dsh-dialogue-alert-message/api/status";
 		const USAGE_URL = "/@dsh-external/dsh-dialogue-alert-message/api/usage";
 		const ALARM_URL = "/@dsh-external/dsh-dialogue-alert-message/api/alarm";
@@ -136,6 +139,7 @@ window.__ModuleLoader__.load({
 			playTone(SOUND_PATTERNS[item.soundType] ?? SOUND_PATTERNS.single, item.durationMs, item.volume);
 		}
 		function apply(ctx) {
+			connectionService = ctx.connection;
 			ctx.slots.inject("sidebar.footer.action", () => ctx.slots.register({
 				name: "sidebar.footer.action",
 				id: "dsh-dialogue-alert-message",
@@ -166,53 +170,109 @@ window.__ModuleLoader__.load({
 			const replayCountRef = (0, react.useRef)(/* @__PURE__ */ new Map());
 			(0, react.useEffect)(() => {
 				let stop = false;
-				const tick = async () => {
-					if (stop) return;
+				const disposers = [];
+				let fallbackTimer;
+				const applyStatus = (body) => {
+					if (!body.ok) return;
+					setCounts(body.counts);
+					const event = body.lastEvent;
+					if (event && event.seq > lastSeqRef.current) {
+						lastSeqRef.current = event.seq;
+						if (event.type === "completed") playCompleted();
+					}
+				};
+				const applyUsage = (body) => {
+					if (body.ok && body.data) setUsage(body.data);
+				};
+				const applyAlarm = (body) => {
+					if (!body.ok || !Array.isArray(body.items) || body.items.length === 0) return;
+					const toPlay = [];
+					for (const item of body.items) {
+						const decision = replayDecision(replayCountRef.current.get(item.id) ?? 0);
+						replayCountRef.current.set(item.id, decision.next);
+						if (decision.play) toPlay.push(item);
+					}
+					if (replayCountRef.current.size > 256) replayCountRef.current.clear();
+					for (const item of toPlay) playInternalAlarm(item);
+					const ids = body.items.map((i) => i.id).filter((v) => typeof v === "string" && v !== "");
+					if (ids.length > 0) fetch(`${ALARM_URL}/ack`, {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ ids })
+					}).catch(() => {});
+				};
+				const fetchFallback = async () => {
+					if (stop) return false;
 					try {
-						const [statusRes, usageRes] = await Promise.allSettled([fetch(STATUS_URL), fetch(USAGE_URL)]);
-						if (statusRes.status === "fulfilled") {
-							const body = await statusRes.value.json();
-							if (body.ok) {
-								setCounts(body.counts);
-								const event = body.lastEvent;
-								if (event && event.seq > lastSeqRef.current) {
-									lastSeqRef.current = event.seq;
-									if (event.type === "completed") playCompleted();
-								}
-							}
-						}
-						if (usageRes.status === "fulfilled") {
-							const body = await usageRes.value.json();
-							if (body.ok && body.data) setUsage(body.data);
-						}
-						try {
-							const alarmBody = await (await fetch(ALARM_URL)).json();
-							if (alarmBody.ok && Array.isArray(alarmBody.items) && alarmBody.items.length > 0) {
-								const toPlay = [];
-								for (const item of alarmBody.items) {
-									const decision = replayDecision(replayCountRef.current.get(item.id) ?? 0);
-									replayCountRef.current.set(item.id, decision.next);
-									if (decision.play) toPlay.push(item);
-								}
-								if (replayCountRef.current.size > 256) replayCountRef.current.clear();
-								for (const item of toPlay) playInternalAlarm(item);
-								const ids = alarmBody.items.map((i) => i.id).filter((v) => typeof v === "string" && v !== "");
-								if (ids.length > 0) fetch(`${ALARM_URL}/ack`, {
-									method: "POST",
-									headers: { "content-type": "application/json" },
-									body: JSON.stringify({ ids })
-								}).catch(() => {});
-							}
+						const [statusRes, usageRes, alarmRes] = await Promise.allSettled([
+							fetch(STATUS_URL),
+							fetch(USAGE_URL),
+							fetch(ALARM_URL)
+						]);
+						let applied = false;
+						if (statusRes.status === "fulfilled") try {
+							applyStatus(await statusRes.value.json());
+							applied = true;
 						} catch {}
+						if (usageRes.status === "fulfilled") try {
+							applyUsage(await usageRes.value.json());
+							applied = true;
+						} catch {}
+						if (alarmRes.status === "fulfilled") try {
+							applyAlarm(await alarmRes.value.json());
+						} catch {}
+						return applied;
+					} catch {
+						return false;
+					}
+				};
+				const subscribePush = (topic, handler) => {
+					const subscribe = connectionService?.subscribe;
+					if (typeof subscribe !== "function") return;
+					try {
+						const dispose = subscribe.call(connectionService, topic, {
+							event: (payload) => {
+								handler(payload);
+							},
+							snapshot: () => {
+								fetchFallback();
+							},
+							onUnavailable: () => {
+								fetchFallback();
+							}
+						}, { since: 0 });
+						if (typeof dispose === "function") disposers.push(dispose);
 					} catch {}
 				};
-				tick();
-				const timer = setInterval(() => {
-					tick();
-				}, 1e3);
+				const base = "dsh-dialogue-alert-message";
+				subscribePush(`${base}/status`, (payload) => applyStatus(payload));
+				subscribePush(`${base}/usage`, (payload) => applyUsage(payload));
+				subscribePush(`${base}/alarm`, (payload) => applyAlarm(payload));
+				const bootstrapPoll = async () => {
+					for (const delay of [
+						0,
+						1e3,
+						3e3,
+						1e4
+					]) {
+						if (stop) return;
+						if (delay > 0) await new Promise((resolve) => {
+							setTimeout(resolve, delay);
+						});
+						if (stop) return;
+						if (await fetchFallback()) return;
+					}
+				};
+				bootstrapPoll();
+				fallbackTimer = setInterval(() => {
+					fetchFallback();
+				}, 45e3);
 				return () => {
 					stop = true;
-					clearInterval(timer);
+					if (fallbackTimer !== void 0) clearInterval(fallbackTimer);
+					for (const dispose of disposers) try {
+						dispose();
+					} catch {}
 				};
 			}, []);
 			const rootRef = (0, react.useRef)(null);

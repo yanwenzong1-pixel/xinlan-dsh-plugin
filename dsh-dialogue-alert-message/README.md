@@ -5,10 +5,10 @@
 报警走本插件**自包含**通道（宿主内部队列 `/api/alarm` → 本插件客户端 WebAudio 发声 + ack），
 **不与其他任何插件交互**。
 
-- 当前版本：`0.2.3`（`package.json`；本轮按用户指令修「底部行被同行插件占满导致状态栏被压成残条」）
+- 当前版本：`0.2.4`（`package.json`；2026-10-25 修「http 换长链后余额数字消失」：宿主 isolate fiber 下直读未 inject 的 typertGateway 抛错被 apply 吞掉，Web API/余额定时器未注册）
 - 形态：宿主半 `src/index.ts` + 客户端半 `src/client/index.ts`（插槽 `sidebar.footer.action`，`order: 10`）
 - 配套文件：`SPEC.md`（设计说明）、`integration-check.mjs`（宿主全链路检查）
-- 客户端注入：`['slots']`（`src/client/index.ts:21`）
+- 客户端注入：`['slots', 'connection']`（`src/client/index.ts:24`）
 
 ## 一、两块能力
 
@@ -37,10 +37,20 @@
 >
 > 判定在纯函数 `availableForText` / `shouldCompact`（`src/lib/footer-fit.ts`，7 例单测）。
 
+> v0.2.4 起数据走**长连接推送**（514 push：客户端订阅 `dsh-dialogue-alert-message/{status,usage,alarm}`，
+> 宿主 `publishGlobal`），并保留 **45s 低频 HTTP 兜底**；首拉失败按 0/1/3/10s 退避重试。
+> 2026-10-25 修复「换上长链后余额数字消失」：旧代码在宿主 isolate fiber 里直读未 inject 的
+> `typertGateway`，抛 `cannot get property "typertGateway" without inject` 后被 `apply` 兜底 catch
+> 吞掉 —— 推送之后的 5 条 Web API 路由与余额刷新定时器**全都没有注册**，客户端只能拿到 404。
+> 现改为 `ctx.get('typertGateway')` 惰性可选读取（网关/推送中心晚到会自动接上；push 失败不提交
+> 变化签名，下个 tick 重试），并给推送块加独立 try/catch：推送不可用绝不影响 Web API/余额/报警。
+
 - `tabular-nums`、金额两位小数；折叠态只显示一个运行状态图标按钮（点击展开侧边栏，`:200-222`）。
 - 缺失态：首次加载未完成 → 对话数与余额都是 `--`；余额从无成功记录 → 仅余额 `--`；
   不出现 `undefined` / `NaN` / `null` / 原始错误信息（`:225-226`、`:202-211`）。
-- 客户端每 **1 秒**轮询 `/api/status` 与 `/api/usage`（`setInterval(..., 1000)`，`:193`）。
+- 客户端优先消费宿主推送（`connection.subscribe` 三个 topic），并用 **45s** 低频 HTTP 兜底
+  （`setInterval(..., 45_000)`）；首拉失败按 0/1/3/10s 退避重试，宿主重启后数字尽快回来。
+  长连接不可用/降级时行为与旧版一致：状态栏始终有 `--` 占位，不会空白或崩页。
 
 数据口径：
 

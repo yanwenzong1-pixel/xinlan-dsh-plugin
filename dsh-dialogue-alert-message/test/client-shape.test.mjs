@@ -68,10 +68,10 @@ test('R4: bundle keeps the lazy-CJS factory registration format', () => {
 test('R2/R3/U2: client inject is exactly the services apply touches, no namespaces', () => {
   const declared = injectArrayOf(readClient(), 'client bundle')
 
-  // apply 只消费 slots（sidebar.footer.action 槽注册）；conversation 不参与。
+  // apply 消费 slots（sidebar.footer.action 槽注册）与 connection（514-ad2b push subscribe）。
   assert.deepEqual(
     declared,
-    ['slots'],
+    ['slots', 'connection'],
     'inject changed — re-audit which sibling services apply() actually reads (R2) before editing',
   )
   assert.ok(
@@ -81,7 +81,51 @@ test('R2/R3/U2: client inject is exactly the services apply touches, no namespac
 
   const source = readFileSync(join(root, 'src', 'client', 'index.ts'), 'utf8')
   assert.match(source, /ctx\.slots\./, 'apply must read the "slots" service it declares (R2)')
+  assert.match(source, /ctx\.connection/, 'apply must read the "connection" service it declares (R2)')
+  assert.match(source, /connection(Service)?\.subscribe|connectionService\?\.subscribe/, 'client must subscribe via ctx.connection')
+  assert.match(source, /45_?000/, 'fallback poll must be 45s, not 1s')
+  assert.doesNotMatch(source, /setInterval\(\(\) => \{ void tick\(\) \}, 1000\)/, 'old 1s polling must be gone')
   assert.doesNotMatch(source, /\$mount\(/, 'this plugin has no typert contribution to mount')
+})
+
+test('514-ad2b: global-data push only; no identity token/authorizer', () => {
+  const host = readFileSync(hostSrc, 'utf8')
+  assert.match(host, /registerPushNamespace\(\s*PUSH_NS\s*\)/, 'host must register its push namespace')
+  assert.match(host, /publishGlobal\(\s*PUSH_NS\s*,/, 'status/usage/alarm are host-global: publishGlobal only')
+  assert.match(host, /status: \{ ok: true/, 'status topic payload')
+  assert.match(host, /usage: \{ ok: true/, 'usage topic payload')
+  assert.match(host, /alarm: \{ ok: true/, 'alarm topic payload')
+  assert.doesNotMatch(host, /registerPushAuthorizer|publishToIdentity/, 'host-global data must not fake identity tokens')
+  assert.doesNotMatch(host, /username|identityKey|peerId/, 'no per-user identity exists in this package')
+})
+
+test('514-ad2b/2026-10-25: gateway is read optionally via ctx.get, never as a service property', () => {
+  const host = readFileSync(hostSrc, 'utf8')
+  // 事故根因：宿主以 isolate fiber 装载插件，直读未 inject 的服务属性会抛
+  // `cannot get property "typertGateway" without inject`，异常被 apply 兜底 catch 吞掉，
+  // 之后的 Web API 路由/余额定时器都不注册（余额数字消失、客户端只剩 404）。
+  assert.match(
+    host,
+    /\.get\?\.\(\s*['"]typertGateway['"]\s*\)/,
+    'typertGateway is an optional enhancement: read it through ctx.get() so a missing gateway never breaks apply',
+  )
+  assert.doesNotMatch(
+    host,
+    /(?:ctx\s+as\s+any\)|\bctx)\.typertGateway/,
+    'host must not read typertGateway as a service property — loader-isolated fibers throw without inject and kill the rest of applyInner',
+  )
+  // 推送是可选增强：整块失败不得冒泡，否则会再次拖死 Web API/余额。
+  assert.match(host, /try \{\s*\n\s*ctx\.effect\(\(\) => \{\s*\n\s*pushTimer = setInterval\(publishPush, 1000\)/, 'push effect registration must stay wrapped in try/catch')
+  // 只有 publish 成功才提交变化签名；hub 未就绪时下个 tick 必须还能重试。
+  assert.match(host, /publishGlobal\([\s\S]{0,240}lastPush\[topic\] = signature/, 'signature must commit only after a successful publish')
+})
+
+test('514-ad2b: client consumes push + 45s fallback, old 1s polling removed', () => {
+  const client = readFileSync(join(root, 'src', 'client', 'index.ts'), 'utf8')
+  assert.match(client, /connectionService\?\.subscribe/, 'client must use connection.subscribe')
+  assert.match(client, /45_000/, 'fallback must be 45s')
+  assert.match(client, /\[0, 1_000, 3_000, 10_000\]/, 'first read must retry with a short backoff during a host restart')
+  assert.doesNotMatch(client, /const timer = setInterval\(\(\) => \{ void tick\(\) \}, 1000\)/, 'old 1s polling must be removed')
 })
 
 // --- 宿主形状 ---------------------------------------------------------------
@@ -164,12 +208,14 @@ test('freeze: host never emits outside the plugin boundary', () => {
   }
 })
 
-test('freeze: host context surface stays logger/effect/on only', () => {
+test('freeze: host context surface stays logger/effect/on/get only', () => {
   const source = readFileSync(hostSrc, 'utf8')
   const touched = new Set([...source.matchAll(/\bctx\.([A-Za-z_$][\w$]*)/g)].map((m) => m[1]))
+  // 2026-10-25：允许 ctx.get —— 仅用于**可选**读取 typertGateway（网关缺失时静默降级，
+  // 不写 inject、无跨插件写副作用；见 v0.2.4 修复与 host-loader-topology 回归用例）。
   assert.deepEqual(
     [...touched].sort(),
-    ['effect', 'logger', 'on'],
+    ['effect', 'get', 'logger', 'on'],
     'the host started using a new ctx capability — re-audit inject and the frozen no-side-effect requirement',
   )
 })

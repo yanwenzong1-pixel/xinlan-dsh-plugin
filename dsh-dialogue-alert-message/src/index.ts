@@ -478,6 +478,65 @@ function applyInner(ctx: Context, config: UsageConfig): void {
     }
   } catch { /* sessions list unavailable early */ }
 
+  // ── 514-ad2b：transport push（host-global data；平台 514 public API） ──
+  // status/usage/alarm 在本包源码中没有用户维度：status/usage 是宿主级
+  // 账号/会话监控，alarm 是本插件的全局报警队列；因此按 explicit global 推送，
+  // 不使用身份 token，也不广播任何按用户隔离的数据（个人数据不得 global）。
+  //
+  // 2026-10-25 事故（余额数字消失）：这里曾直读 typertGateway 服务属性。
+  // 宿主以 isolate fiber 装载插件，读取未写入 inject 的服务会抛
+  // `cannot get property "typertGateway" without inject`；异常被 apply 的兜底 catch
+  // 吞掉，于是本块之后的 Web API 路由与余额定时器全部没有注册（客户端只剩 404
+  // 兜底）——推送其实也没有建立。修复：gateway 一律用 ctx.get()（cordis 允许的
+  // 无 inject 可选读取）惰性获取，网关/推送中心晚到会自动续上；publish 失败不提交
+  // 变化签名，下个 tick 重试；整个推送块失败也不得影响 Web API / 余额 / 报警。
+  interface PushGatewayLike {
+    registerPushNamespace?(pluginId: string): void
+    publishGlobal?(pluginId: string, topic: string, payload: Readonly<Record<string, unknown>>): unknown
+  }
+  const PUSH_NS = 'dsh-dialogue-alert-message'
+  let pushTimer: ReturnType<typeof setInterval> | undefined
+  const lastPush = { status: '', usage: '', alarm: '' }
+  const pushGateway = (): PushGatewayLike | undefined => {
+    try { return (ctx as any).get?.('typertGateway') as PushGatewayLike | undefined } catch { return undefined }
+  }
+  const publishPush = (): void => {
+    try {
+      const gateway = pushGateway()
+      if (gateway === undefined || typeof gateway.publishGlobal !== 'function') return
+      // 命名空间登记是幂等 map 写入：每个 tick 都做，网关热替换后也能自动重新登记。
+      if (typeof gateway.registerPushNamespace === 'function') gateway.registerPushNamespace(PUSH_NS)
+      const counts = { running: 0, error: 0, completed: 0 }
+      for (const state of states.values()) {
+        if (state.status === 'running') counts.running += 1
+        else if (state.status === 'error') counts.error += 1
+        else if (state.status === 'completed') counts.completed += 1
+      }
+      const usageData = sanitizeOverview(usageState, balanceState)
+      usageData.updatedAt = Math.max(usageData.updatedAt, balanceState.balanceAt ?? 0)
+      const payloads = {
+        status: { ok: true, counts, lastEvent },
+        usage: { ok: true, data: usageData },
+        alarm: { ok: true, items: internalAlarms.slice(-100) },
+      }
+      for (const topic of ['status', 'usage', 'alarm'] as const) {
+        const signature = JSON.stringify(payloads[topic])
+        if (signature === lastPush[topic]) continue
+        // hub 尚未挂载/网关未就绪时保留签名未提交，下个 tick 重试；就绪后首个快照必达。
+        try {
+          gateway.publishGlobal(PUSH_NS, PUSH_NS + '/' + topic, payloads[topic])
+          lastPush[topic] = signature
+        } catch { /* push hub 未就绪：下个 tick 重试 */ }
+      }
+    } catch { /* push unavailable: HTTP APIs remain the fallback */ }
+  }
+  try {
+    ctx.effect(() => {
+      pushTimer = setInterval(publishPush, 1000)
+      return () => { if (pushTimer !== undefined) clearInterval(pushTimer) }
+    }, '@dsh-external/dsh-dialogue-alert-message: transport push')
+  } catch { /* 推送初始化失败不得影响 Web API / 余额 / 报警 */ }
+
   // ---- Web API：状态（原有，不动） ----
   ctx.effect(() => webServer.register({
     kind: 'exact',
