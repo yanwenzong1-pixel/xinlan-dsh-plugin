@@ -134,15 +134,19 @@ test('U9 空态 = ct-empty-state 配方（弱化文字 + 居中 + 无边框）�
 })
 
 // ── U10..U12 骨架与节奏：分割线 / 滚动区 / 最大高度 ────────────────────────
-test('U10 弹窗骨架 = sp-window-skeleton：头部与主体有 1px 分割线、底部操作行与内容分离', () => {
+test('U10 弹窗骨架 = sp-window-skeleton：头部（Tab 栏）与主体有 1px 分割线、底部操作行与内容分离', () => {
   has('.dsh-qa-head', 'display: flex')
   has('.dsh-qa-head', 'border-bottom: 1px solid var(--al-border, rgba(120,140,170,0.18))')
   has('.dsh-qa-head', 'padding-bottom: 10px')
   has(`${DIALOG} .dsh-qa-footer`, 'border-top: 1px solid var(--al-border, rgba(120,140,170,0.18))')
   has(`${DIALOG} .dsh-qa-footer`, 'padding-top: 10px')
-  assert.match(raw, /className: 'dsh-qa-head'/, '头部行必须真的被渲染（否则分割线无处安放）')
-  assert.match(raw, /className: 'dsh-qa-head-title'/, '头部必须有标题元素（骨架要求"标题左、信息右"）')
-  assert.match(raw, /className: 'dsh-qa-head-count'/, '头部必须有计数元素（数字用 tabular-nums）')
+  // v0.6.0 契约变更（用户 2026-11-10）：头部左侧改为「预存 / 待办」Tab，最右为「增加待办」按钮
+  // （原「N 条」计数位置）。骨架三要素仍是 1px 分割线 + 10px 底距 + 行内右对齐。
+  assert.match(raw, /className: 'dsh-qa-head dsh-qa-tab-head'/, '头部行必须真的被渲染（否则分割线无处安放）')
+  assert.match(raw, /className: 'dsh-qa-tabs'/, '头部必须有 Tab 栏容器（左侧两个 Tab）')
+  assert.match(raw, /TODO_TAB_PRESET/, '头部必须渲染「预存」Tab 文案常量')
+  assert.match(raw, /TODO_TAB_TODO/, '头部必须渲染「待办」Tab 文案常量')
+  assert.match(raw, /TODO_ADD_LABEL/, '头部最右必须是「增加待办」按钮（替换原计数位）')
   has('.dsh-qa-head-count', 'font-variant-numeric: tabular-nums')
 })
 

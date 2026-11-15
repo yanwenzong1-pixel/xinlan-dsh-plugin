@@ -12,13 +12,19 @@
  *
  * 用法：node scripts/e2e-preset-commands.mjs [devUrl]
  */
-import { resolve, dirname } from 'node:path'
+import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { statSync } from 'node:fs'
+import { statSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { homedir } from 'node:os'
 // 期望值直接取叶子的纯函数（与实现同一来源，避免脚本里再抄一份拼接规则）。
 import { insertionText, COMMAND_MENU_OVERFLOW_HINT } from '../src/lib/command-store.ts'
 
 const base = (process.argv[2] ?? 'http://127.0.0.1:3080').split('?')[0]
+/** 待办本地文件仓（与宿主同口径：<DSH_HOME>/storages/dsh-quick-append-todos）。 */
+const DSH_HOME = (process.env.DSH_HOME ?? '').trim() !== '' ? process.env.DSH_HOME : join(homedir(), '.dsh')
+const TODO_ROOT = join(DSH_HOME, 'storages', 'dsh-quick-append-todos')
+/** 宿主待办 API 前缀（与 src/lib/todo-store.ts 的 TODO_API_PATH 同值；脚本不 import 叶子以便在宿主未重建时也跑）。 */
+const TODO_API = '/@dsh-external/dsh-quick-append/api'
 /** 面板截图落点：<workspace>/docs（本脚本在 <plugin>/scripts 下）。 */
 const docsDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs')
 /**
@@ -126,6 +132,47 @@ const caretAtEnd = (page) => page.evaluate(() => {
     return { ok: false, detail: String(error) }
   }
 })
+
+/** 待办 API 调用（同源 fetch；只动本插件自己的 /todos 数据）。 */
+const todoApi = (page, method, path, body) => page.evaluate(async ({ method, path, body }) => {
+  const response = await fetch(path, {
+    method,
+    ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+  })
+  const json = await response.json().catch(() => null)
+  return { status: response.status, json }
+}, { method, path: TODO_API + path, body })
+
+/** 磁盘上当前待办子文件夹（按 id 白名单过滤；tmp 不计）。 */
+const todoDirsOnDisk = () => {
+  try {
+    return readdirSync(TODO_ROOT, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^\d{8}-\d{6}-[a-z0-9]{6,16}$/.test(entry.name))
+      .map((entry) => entry.name)
+  } catch {
+    return []
+  }
+}
+
+/** 磁盘待办正文（读 content.md；不存在给 null）。 */
+const todoDiskText = (id) => {
+  try {
+    return readFileSync(join(TODO_ROOT, id, 'content.md'), 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/** 清掉磁盘/接口里的历史待办（只清本插件命名规则内的目录，供 E2E 可重跑）。 */
+const cleanupTodos = async (page) => {
+  const list = await todoApi(page, 'GET', '/todos')
+  const todos = Array.isArray(list.json?.todos) ? list.json.todos : []
+  for (const todo of todos) await todoApi(page, 'DELETE', '/todos/' + todo.id)
+  for (const name of todoDirsOnDisk()) {
+    try { rmSync(join(TODO_ROOT, name), { recursive: true, force: true }) } catch { /* 已删 */ }
+  }
+  return todos.length
+}
 
 /** 面板祖先链上是否有会裁剪/改变 fixed 定位的样式（portal 到 body 的意义所在）。 */
 const layerChainClean = (page, selector) => page.evaluate((sel) => {
@@ -439,7 +486,7 @@ try {
   await openMenu(page)
   await page.evaluate(() => window.dispatchEvent(new Event('scroll', { bubbles: false })))
   await page.waitForTimeout(250)
-  check('F11b 滚动关闭菜单（捕获阶段监听）', (await page.locator(MENU).count()) === 0)
+  check('F11b 菜单外滚动仍关闭菜单（捕获阶段监听）', (await page.locator(MENU).count()) === 0)
   await openMenu(page)
   await clickIt(page.locator(CMD_BTN))
   await page.waitForTimeout(250)
@@ -655,6 +702,48 @@ try {
     String(fit20b.footText).includes(COMMAND_MENU_OVERFLOW_HINT) &&
     fit20b.lastItemInsidePanel === true && fit20b.lastItemHit === true,
     JSON.stringify(fit20b))
+
+  // ── F26b（2026-11-07 用户现场 bug）：滚轮滚**菜单列表** ≠ 页面滚动，菜单不得消失 ──
+  // 根因：window scroll 用捕获阶段监听关闭菜单，捕获阶段连 .dsh-qa-menu-list 的内部滚动也收得到
+  //   ⇒ 8 条以上时一滚滚轮菜单就被关掉，下面几条永远看不到。判据 = 滚完菜单还在 + 真的滚动了 + 最后一条可点。
+  await closeMenu(page)
+  await openMenu(page)
+  const wheelBox = await page.evaluate((sel) => {
+    const list = document.querySelector(`${sel} .dsh-qa-menu-list`)
+    if (list === null) return null
+    const r = list.getBoundingClientRect()
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }
+  }, MENU)
+  if (wheelBox !== null) {
+    await page.mouse.move(wheelBox.x, wheelBox.y)
+    await page.mouse.wheel(0, 240)
+    await page.waitForTimeout(200)
+    await page.mouse.wheel(0, 4000)
+    await page.waitForTimeout(350)
+  }
+  const wheelState = await page.evaluate((sel) => {
+    const menu = document.querySelector(sel)
+    const list = document.querySelector(`${sel} .dsh-qa-menu-list`)
+    if (menu === null || list === null) return { menuOpen: menu !== null, listPresent: list !== null }
+    const items = [...list.querySelectorAll('.dsh-qa-menu-item')]
+    const last = items.length === 0 ? null : items[items.length - 1]
+    const lr = last === null ? null : last.getBoundingClientRect()
+    const hitLast = lr === null ? false : (() => {
+      const el = document.elementFromPoint(Math.round(lr.left + lr.width / 2), Math.round(lr.top + lr.height / 2))
+      return el !== null && (el === last || last.contains(el))
+    })()
+    return {
+      menuOpen: menu !== null,
+      scrollable: list.scrollHeight > list.clientHeight + 1,
+      scrollTop: Math.round(list.scrollTop),
+      lastItemText: last === null ? null : last.textContent,
+      lastItemHit: hitLast,
+    }
+  }, MENU)
+  check('F26b 滚轮在菜单列表内滚动时不关闭菜单，且能滚到最后一条（20 条）',
+    wheelBox !== null && wheelState.menuOpen === true && wheelState.scrollable === true &&
+    wheelState.scrollTop > 0 && wheelState.lastItemHit === true,
+    JSON.stringify(wheelState))
   await closeMenu(page)
 
   await page.setViewportSize({ width: 900, height: 300 })
@@ -806,8 +895,8 @@ try {
       viewportH: window.innerHeight,
       headBorder: headStyle === null ? null : headStyle.borderBottomWidth + ' ' + headStyle.borderBottomColor,
       headPadBottom: headStyle === null ? null : headStyle.paddingBottom,
-      headTitle: head === null ? null : (head.querySelector('.dsh-qa-head-title')?.textContent ?? ''),
-      headCount: head === null ? null : (head.querySelector('.dsh-qa-head-count')?.textContent ?? ''),
+      headTabLabels: head === null ? null : [...head.querySelectorAll('.dsh-qa-tab')].map((tab) => String(tab.textContent ?? '')),
+      headAddTodo: head === null ? null : String(head.querySelector('.dsh-qa-add-todo')?.textContent ?? ''),
       footBorderTop: footStyle === null ? null : footStyle.borderTopWidth,
       inputPad: inputStyle === null ? null : inputStyle.padding,
       inputFont: inputStyle === null ? null : inputStyle.fontSize,
@@ -825,10 +914,10 @@ try {
   check('G1 遮罩 = 规范值（rgba(9,12,17,0.72) + blur(6px)）',
     ui !== null && ui.maskBg === 'rgba(9, 12, 17, 0.72)' && ui.maskBlur === 'blur(6px)',
     JSON.stringify({ bg: ui?.maskBg, blur: ui?.maskBlur }))
-  check('G2 头部骨架：1px 分割线 + 10px 底距 + 标题/计数（数字 tabular-nums 由源码门禁钉住）',
+  check('G2 头部骨架：Tab 栏（预存/待办）+ 最右「增加待办」+ 1px 分割线 + 10px 底距',
     ui !== null && ui.headBorder === '1px rgba(120, 140, 170, 0.18)' && ui.headPadBottom === '10px' &&
-    ui.headTitle === '预存命令' && ui.headCount === '1 条',
-    JSON.stringify({ border: ui?.headBorder, pad: ui?.headPadBottom, title: ui?.headTitle, count: ui?.headCount }))
+    Array.isArray(ui.headTabLabels) && ui.headTabLabels.join('/') === '预存/待办' && ui.headAddTodo === '增加待办',
+    JSON.stringify({ border: ui?.headBorder, pad: ui?.headPadBottom, tabs: ui?.headTabLabels, add: ui?.headAddTodo }))
   check('G3 底部操作行与内容分离（1px 上分割线）', ui !== null && ui.footBorderTop === '1px', String(ui?.footBorderTop))
   check('G4 输入框 = ct-input（7px 10px / 13px / .15s 过渡）',
     ui !== null && ui.inputPad === '7px 10px' && ui.inputFont === '13px' && String(ui.inputTransition).includes('0.15s'),
@@ -899,6 +988,140 @@ try {
   check('G11 面板截图已落盘（供人工目视；仅截面板本身，不含宿主页面内容）',
     shotSizes.every((size) => size > 2000), JSON.stringify(shotSizes))
   await closeMenu(page)
+
+  // ══ T 组：待办（v0.6.0，用户 2026-11-10 需求）══════════════════════════════
+  // 口径：存 = 抓输入区正文+附件写本地文件仓并清空输入区；取回 = 覆盖输入区（非空先确认）→ 成功才删（不可恢复）。
+  const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const todoList = async () => {
+    const res = await todoApi(page, 'GET', '/todos')
+    return Array.isArray(res.json?.todos) ? res.json.todos : []
+  }
+  const historic = await cleanupTodos(page)
+  const health = await todoApi(page, 'GET', '/todos')
+  check('T0 宿主待办 API 可用 + 历史待办已清理（GET /todos）',
+    health.status === 200 && health.json?.ok === true && (await todoList()).length === 0 && todoDirsOnDisk().length === 0,
+    JSON.stringify({ status: health.status, historic, disk: todoDirsOnDisk().length }))
+
+  await openMenu(page)
+  const menuHead = await page.evaluate((sel) => {
+    const head = document.querySelector(sel + ' .dsh-qa-menu-head')
+    if (head === null) return null
+    return {
+      tabs: [...head.querySelectorAll('.dsh-qa-tab')].map((tab) => String(tab.textContent ?? '')),
+      add: String(head.querySelector('.dsh-qa-add-todo')?.textContent ?? ''),
+      hasCount: head.querySelector('.dsh-qa-head-count') !== null,
+    }
+  }, MENU)
+  check('T1 菜单头部：左侧「预存/待办」Tab + 最右「增加待办」（原「N 条」计数已下线）',
+    menuHead !== null && menuHead.tabs.join('/') === '预存/待办' && menuHead.add === '增加待办' && menuHead.hasCount === false,
+    JSON.stringify(menuHead))
+
+  await clickIt(page.locator(`${MENU} .dsh-qa-tab`, { hasText: '待办' }))
+  await page.waitForTimeout(900)
+  const todoEmptyText = await page.evaluate((sel) => String(document.querySelector(sel + ' .dsh-qa-menu-list')?.textContent ?? ''), MENU)
+  check('T2 切到「待办」Tab：空态引导出现（点「增加待办」存当前输入区）',
+    todoEmptyText.includes('还没有待办') && todoEmptyText.includes('增加待办'), todoEmptyText.replace(/\s+/g, ' ').slice(0, 100))
+
+  // ── 存为待办：先切回「预存」插一条命令正文到输入区，再点「增加待办」──
+  await clickIt(page.locator(`${MENU} .dsh-qa-tab`, { hasText: '预存' }))
+  await page.waitForTimeout(300)
+  await clickIt(page.locator(`${MENU} .dsh-qa-menu-item`))
+  await page.waitForTimeout(400)
+  const draftBeforeSave = await draftOf(page)
+  await openMenu(page) // 选中命令会关掉菜单；重新打开才能点「增加待办」
+  await clickIt(page.locator(`${MENU} .dsh-qa-add-todo`))
+  await page.waitForTimeout(1400)
+  const draftAfterSave = await draftOf(page)
+  const savedDirs = todoDirsOnDisk()
+  const savedText = savedDirs.length === 1 ? todoDiskText(savedDirs[0]) : null
+  const todoRows = await page.locator(`${MENU} .dsh-qa-todo-item`).count()
+  const toastText = await page.evaluate(() => String(document.body.innerText))
+  check('T3「增加待办」：正文落本地文件仓、输入区被清空、菜单切到「待办」并出现该条',
+    savedDirs.length === 1 && savedText === draftBeforeSave && draftAfterSave === '' && todoRows === 1 &&
+    toastText.includes('已存为待办'),
+    JSON.stringify({ disk: savedDirs.length, textMatch: savedText === draftBeforeSave, draftAfter: draftAfterSave.length, rows: todoRows }))
+
+  // ── 取回并消费：点一条 → 输入区恢复 → 该条从列表与磁盘同时消失（不可恢复）──
+  await clickIt(page.locator(`${MENU} .dsh-qa-todo-item`))
+  await page.waitForTimeout(1600)
+  const draftRestored = await draftOf(page)
+  const listAfterRestore = await todoList()
+  const menuAfterRestore = await page.locator(MENU).count()
+  check('T4「取回并消费」：输入区恢复原文、该条待办被删除（磁盘 + API 均 0）、浮层收起',
+    draftRestored === draftBeforeSave && listAfterRestore.length === 0 && todoDirsOnDisk().length === 0 && menuAfterRestore === 0,
+    JSON.stringify({ textMatch: draftRestored === draftBeforeSave, api: listAfterRestore.length, disk: todoDirsOnDisk().length, menu: menuAfterRestore }))
+
+  // ── 覆盖确认：输入区非空时先问；取消则待办保留 ──
+  await openMenu(page)
+  await clickIt(page.locator(`${MENU} .dsh-qa-menu-item`))
+  await page.waitForTimeout(400)
+  const coverCreated = await todoApi(page, 'POST', '/todos', { text: 'API-覆盖确认待办', files: [] })
+  const coverId = coverCreated.json?.todo?.id ?? null
+  await openMenu(page) // 插入命令后菜单已关；重新打开再切「待办」
+  await clickIt(page.locator(`${MENU} .dsh-qa-tab`, { hasText: '待办' }))
+  await page.waitForTimeout(900)
+  await clickIt(page.locator(`${MENU} .dsh-qa-todo-item`))
+  await page.waitForTimeout(500)
+  const coverConfirmText = await page.evaluate((sel) => String(document.querySelector(sel + ' .dsh-qa-todo-confirm')?.textContent ?? ''), MENU)
+  const stillThere = (await todoList()).some((todo) => todo.id === coverId)
+  await clickIt(page.locator(`${MENU} .dsh-qa-todo-confirm button`, { hasText: '取消' }))
+  await page.waitForTimeout(300)
+  check('T5 覆盖确认：输入区非空时先问（含"不可恢复"）；取消后待办保留',
+    coverId !== null && coverConfirmText.includes('覆盖') && coverConfirmText.includes('不可恢复') && stillThere === true &&
+    (await todoList()).some((todo) => todo.id === coverId) === true,
+    JSON.stringify({ confirm: coverConfirmText.slice(0, 80), stillThere }))
+  await todoApi(page, 'DELETE', '/todos/' + coverId)
+  await cleanupTodos(page)
+
+  // ── 附件恢复：API 造一条"正文 + 图片"的待办，取回后正文覆盖、附件挂回输入区 ──
+  const attachCreated = await todoApi(page, 'POST', '/todos', {
+    text: 'API-附件待办',
+    files: [{ name: 'e2e-shot.png', mediaType: 'image/png', data: PNG_B64 }],
+  })
+  const attachId = attachCreated.json?.todo?.id ?? null
+  const imagesBefore = await page.evaluate(() => document.querySelectorAll('[data-composer-card] img').length)
+  // 上一步取消确认后菜单还开着（Tab 列表是旧快照）⇒ 关掉重开，让列表从 API 重新拉。
+  await closeMenu(page)
+  await openMenu(page)
+  await clickIt(page.locator(`${MENU} .dsh-qa-tab`, { hasText: '待办' }))
+  await page.waitForTimeout(900)
+  await clickIt(page.locator(`${MENU} .dsh-qa-todo-item`))
+  await page.waitForTimeout(400)
+  await clickIt(page.locator(`${MENU} .dsh-qa-todo-confirm button`, { hasText: '确定' }))
+  await page.waitForTimeout(1800)
+  const imagesAfter = await page.evaluate(() => document.querySelectorAll('[data-composer-card] img').length)
+  const draftAfterAttach = await draftOf(page)
+  const attachList = await todoList()
+  check('T6 附件取回：正文覆盖 + 图片挂回输入区 + 该条被消费（API/磁盘均 0）',
+    attachId !== null && draftAfterAttach === 'API-附件待办' && imagesAfter > imagesBefore &&
+    attachList.length === 0 && todoDirsOnDisk().length === 0,
+    JSON.stringify({ draft: draftAfterAttach, imagesBefore, imagesAfter, api: attachList.length, disk: todoDirsOnDisk().length }))
+
+  // ── API 校验：空内容 / 坏 base64 必须 400 且给可读原因 ──
+  const emptyPost = await todoApi(page, 'POST', '/todos', { text: '   ', files: [] })
+  const badBase64 = await todoApi(page, 'POST', '/todos', { text: 'x', files: [{ name: 'a', data: '!!!' }] })
+  check('T7 宿主校验：空内容/坏 base64 一律 400 + 可读原因（不静默、不落盘）',
+    emptyPost.status === 400 && typeof emptyPost.json?.error === 'string' && emptyPost.json.error.includes('没有可存的内容') &&
+    badBase64.status === 400 && typeof badBase64.json?.error === 'string' && badBase64.json.error.includes('base64') &&
+    todoDirsOnDisk().length === 0,
+    JSON.stringify({ empty: emptyPost.json?.error, bad: badBase64.json?.error }))
+
+  // ── 弹窗侧 Tab：右键打开 → 切「待办」→ 空态（与菜单同一份数据源）──
+  await cleanupTodos(page)
+  await page.locator(CMD_BTN).first().dispatchEvent('contextmenu', { bubbles: true })
+  await page.waitForTimeout(350)
+  const dialogTabs = await page.evaluate((sel) => [...document.querySelectorAll(sel + ' .dsh-qa-tab')].map((t) => String(t.textContent ?? '')), DIALOG)
+  await clickIt(page.locator(`${DIALOG} .dsh-qa-tab`, { hasText: '待办' }))
+  await page.waitForTimeout(900)
+  const dialogTodoText = await page.evaluate((sel) => String(document.querySelector(sel + ' .dsh-qa-body')?.textContent ?? ''), DIALOG)
+  check('T8 弹窗侧同样有两 Tab；「待办」空态与菜单同源',
+    dialogTabs.join('/') === '预存/待办' && dialogTodoText.includes('还没有待办'), JSON.stringify({ tabs: dialogTabs, text: dialogTodoText.slice(0, 60) }))
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+
+  // ── 截图（只截面板本身）+ 收尾清理 ──
+  await cleanupTodos(page)
+  check('T9 收尾：待办文件仓已清空（持久化目录无残留）', todoDirsOnDisk().length === 0, JSON.stringify({ disk: todoDirsOnDisk().length }))
 
   const mine = errors.filter((x) => /quick-append|dsh-qa|Failed to load plugins/i.test(x))
   check('F20 无本组件相关控制台错误', mine.length === 0, mine.slice(0, 2).join(' | ').slice(0, 200))

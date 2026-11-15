@@ -123,15 +123,37 @@ import {
   type StoredCommand,
   type DeleteConfirmState,
 } from '../lib/command-store.js'
+// 「待办」的文案/校验/格式化（与宿主同一个零依赖叶子；v0.6.0）。
+import {
+  TODO_API_PATH,
+  TODO_ADD_LABEL,
+  TODO_TAB_PRESET,
+  TODO_TAB_TODO,
+  TODO_EMPTY_TOAST,
+  TODO_EMPTY_STATE,
+  TODO_SAVED_TEXT,
+  TODO_RESTORED_TEXT,
+  TODO_CONSUME_CONFIRM,
+  TODO_LIST_HINT,
+  TODO_CONSUME_FAILED,
+  TODO_LOAD_FAILED,
+  formatTodoTime,
+  todoAttachmentCountText,
+  type TodoMeta,
+} from '../lib/todo-store.js'
 
 type ClientContext = {
   slots: any
   get?: (name: string) => unknown
 }
 
-/** 会话服务最小接口（结构兼容 client 侧 conversation 服务，取输入区图片 File）。 */
+/** 会话服务最小接口（结构兼容 client 侧 conversation 服务，取输入区图片/附件 File）。 */
 interface ConversationServiceLike {
   draftImages(ids: readonly string[]): readonly { file: File }[]
+  /** 新版会话服务：按 draft attachment id 取回浏览器 File（图片与普通文件同口径）。 */
+  resolveDraftAttachments?(ids: readonly string[]): readonly { id: string; kind: 'image' | 'file'; file: File }[]
+  /** 新版会话服务：把浏览器 File 注册成 draft 附件（普通文件会自动开始上传到宿主）。 */
+  createDrafts?(sessionId: string, files: readonly File[]): readonly { id: string }[]
 }
 
 export const inject = ['slots', 'conversation']
@@ -144,6 +166,54 @@ const SKIN_ID = 'dsh-quick-append-skin'
 
 /** apply 时捕获的会话服务（卸载/热重载由模块级变量重新赋值，组件卸载即释放）。 */
 let conversationService: ConversationServiceLike | undefined
+
+// ── 「待办」的浏览器侧小工具（v0.6.0）─────────────────────────────────────────
+/** 输入区当前附件 id：新版 InputState 叫 attachmentIds；旧字段 imageIds 仅作兜底。 */
+function attachmentIdsOf(input: { attachmentIds?: readonly string[]; imageIds?: readonly string[] } | null | undefined): string[] {
+  const ids = input?.attachmentIds ?? input?.imageIds ?? []
+  return Array.isArray(ids) ? ids.map((id) => String(id)) : []
+}
+
+/** 待办接口 URL（前缀与宿主 webServer.register 同源，见 lib/todo-store 的 TODO_API_PATH）。 */
+function todoUrlPath(suffix: string): string {
+  return TODO_API_PATH + suffix
+}
+
+/** File → 待办创建请求里的 base64 附件。 */
+async function fileToTodoPayload(file: File): Promise<{ name: string; mediaType: string; data: string }> {
+  const buffer = await file.arrayBuffer()
+  return {
+    name: file.name === '' ? 'attachment' : file.name,
+    mediaType: file.type === '' ? 'application/octet-stream' : file.type,
+    data: bytesToBase64(buffer),
+  }
+}
+
+/** 待办回读附件 → 浏览器 File（恢复时交给 conversation.createDrafts）。 */
+function fileFromTodoPayload(file: { name: string; mediaType: string; data: string }): File | null {
+  try {
+    const binary = atob(file.data)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+    return new File([bytes], file.name, { type: file.mediaType })
+  } catch {
+    return null
+  }
+}
+
+function errorTextOf(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message !== '' ? error.message : fallback
+}
+
+/** 统一解析宿主 JSON 响应：非 2xx / ok!==true 一律抛（错误文案直接给用户看）。 */
+async function readTodoJson(response: Response): Promise<any> {
+  const body = await response.json().catch(() => null)
+  if (!response.ok || body === null || body.ok !== true) {
+    const detail = body !== null && typeof body.error === 'string' && body.error !== '' ? body.error : 'HTTP ' + String(response.status)
+    throw new Error(detail)
+  }
+  return body
+}
 
 // ── 「预存命令」按钮的标识 / 图标 / 共享样式（v0.5.0）───────────────────────
 /** 按钮名称：title 与 aria-label 必须同源（图标按钮的可访问名唯一来源，需求 2.1）。 */
@@ -747,14 +817,101 @@ const SKIN_CSS = `
 .dsh-qa-confirm .dsh-qa-meta-text {
   color: var(--al-danger, #F25056);
 }
+/* ── 「待办」Tab 栏（v0.6.0）──────────────────────────────────────────────
+   Tab 在左、最右侧是「增加待办」（替换原「N 条」计数位，用户 2026-11-10 指定位置）。
+   复用 .dsh-qa-menu-head / .dsh-qa-head 的骨架（flex + 1px 分割线 + 10px 底距）。 */
+.dsh-qa-tab-head {
+  gap: 8px;
+}
+.dsh-qa-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 4px;
+}
+.dsh-qa-tab {
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--al-text2, #9AA3B2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.dsh-qa-tab:hover {
+  color: var(--al-text, #E6E9EF);
+  background: rgba(120, 140, 170, 0.10);
+}
+.dsh-qa-tab.on {
+  color: var(--al-text, #E6E9EF);
+  background: rgba(147, 136, 255, 0.14);
+  border-color: rgba(147, 136, 255, 0.36);
+}
+.dsh-qa-add-todo {
+  flex: none;
+  padding: 4px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* 待办列表：一行 = 标题 + 时间/附件数；点击 = 取回并消费（取回后该条不可恢复）。 */
+.dsh-qa-todo-list {
+  gap: 4px;
+}
+.dsh-qa-todo-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dsh-qa-todo-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.dsh-qa-todo-meta {
+  flex: none;
+  font-size: 11px;
+  color: var(--al-text3, #606B7C);
+  font-variant-numeric: tabular-nums;
+}
+.dsh-qa-todo-item .dsh-qa-todo-title {
+  text-align: left;
+}
+/* 取回前的覆盖确认（输入区非空）：内联一行，不挡列表其他条目。 */
+.dsh-qa-todo-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(242, 80, 86, 0.30);
+  border-radius: 8px;
+  background: rgba(242, 80, 86, 0.10);
+}
+.dsh-qa-todo-confirm .dsh-qa-meta-text {
+  flex: 1 1 auto;
+  color: var(--al-danger, #F25056);
+  font-size: 11px;
+  line-height: 1.5;
+}
 `
 
-type InputLike = { draft: string; imageIds?: readonly string[] }
+type InputLike = { draft: string; imageIds?: readonly string[]; attachmentIds?: readonly string[] }
 type QuickAppendProps = {
   useInput: (selector: (state: InputLike) => InputLike) => InputLike
   useSession: (selector: (state: any) => any) => any
   useWorkspaces: (selector: (state: any) => any) => any
-  inputActions: { setDraft(text: string): void }
+  inputActions: {
+    setDraft(text: string): void
+    /** 追加 draft 附件（v0.6.0 待办恢复用；宿主装配的完整 InputActions 一定带，类型按可选防御）。 */
+    addAttachments?(ids: readonly string[]): boolean
+    /** 摘掉一个 draft 附件（存为待办后清空输入区用）。 */
+    removeAttachment?(id: string): void
+  }
   /**
    * 插槽标准 props 里的当前会话 id（`conversation.input.right` 提供）。
    * 用途：反查"当前工作区"——工作区列表里 `sessionIds` 含该会话的那一条（与 DSH 自己的口径一致）。
@@ -1047,6 +1204,16 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
   // portal 宿主节点：首次挂载后才有值（在此之前不打开任何浮层，见各自的 effect 依赖）。
   const [layerHost, setLayerHost] = useState<HTMLElement | null>(null)
 
+  // ── 「待办」状态（v0.6.0）：Tab / 列表 / 载入与错误 / 覆盖确认 / 防重入 ──
+  // 待办不是"预存命令"的另一种存储，而是**输入区内容的快照**：存 = 消费输入区，取回 = 消费待办本身。
+  const [menuTab, setMenuTab] = useState<'preset' | 'todo'>('preset')
+  const [dialogTab, setDialogTab] = useState<'preset' | 'todo'>('preset')
+  const [todoList, setTodoList] = useState<TodoMeta[]>([])
+  const [todoLoading, setTodoLoading] = useState(false)
+  const [todoError, setTodoError] = useState<string | null>(null)
+  const [todoConfirmId, setTodoConfirmId] = useState<string | null>(null)
+  const todoBusyRef = useRef(false)
+
   // 浮层引用（点外部关闭、焦点回位用）
   const commandButtonRef = useRef<HTMLButtonElement | null>(null)
   const menuLayerRef = useRef<HTMLDivElement | null>(null)
@@ -1220,6 +1387,9 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
   const closeCommandMenu = useCallback((refocus: boolean): void => {
     setMenuOpen(false)
     setMenuLine(null)
+    // 每次重新打开都从「预存」Tab 起步（Tab 是本次查看态，不是持久偏好）；覆盖确认不跨次残留。
+    setMenuTab('preset')
+    setTodoConfirmId(null)
     if (refocus) commandButtonRef.current?.focus()
   }, [])
 
@@ -1257,20 +1427,23 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
     setDiscardConfirm(false)
     setDeleteConfirm(null)
     setCommandError(null)
+    setDialogTab('preset')
+    setTodoConfirmId(null)
   }, [])
 
-  const openCommandDialog = useCallback((): void => {
+  const openCommandDialog = useCallback((initialTab: 'preset' | 'todo' = 'preset'): void => {
     setMenuOpen(false)
     setMenuLine(null)
     setEditing(false) // 互斥：与「点击追加」的右键弹窗不同时存在
     resetCommandDraft()
     setDeleteConfirm(null)
+    setDialogTab(initialTab)
+    setCommandDialogOpen(true)
     setDialogPlacement(centerPlacementOf({
       panelWidth: COMMAND_DIALOG_WIDTH,
       panelHeight: COMMAND_DIALOG_HEIGHT,
       viewport: { width: window.innerWidth, height: window.innerHeight },
     }))
-    setCommandDialogOpen(true)
   }, [resetCommandDraft])
 
   const beginEditCommand = useCallback((command: StoredCommand): void => {
@@ -1338,6 +1511,125 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
       focusComposerEnd()
     }, 0)
   }, [currentDraft, inputActions, closeCommandMenu])
+
+  // ── 「待办」（v0.6.0）──────────────────────────────────────────────────
+  // 设计口径（用户 2026-11-10 裁决）：
+  //   · 存 = 把输入区正文 + 全部图片/附件写进本地文件仓，**存完清空输入区**（消费掉）；
+  //   · 取回 = 覆盖输入区（非空先确认）→ **成功后才删掉该待办**（消费，不可恢复）；
+  //   · 待办条目点一次就消失；失败（取回/解码/写入任何一步）都**保留**待办。
+  const refreshTodoList = useCallback(async (): Promise<void> => {
+    setTodoLoading(true)
+    try {
+      const body = await readTodoJson(await fetch(todoUrlPath('/todos')))
+      setTodoList(Array.isArray(body.todos) ? (body.todos as TodoMeta[]) : [])
+      setTodoError(Number(body.skipped) > 0 ? '有 ' + String(body.skipped) + ' 条待办数据损坏，已跳过' : null)
+    } catch (error) {
+      setTodoError(TODO_LOAD_FAILED + errorTextOf(error, '网络错误'))
+    } finally {
+      setTodoLoading(false)
+    }
+  }, [])
+
+  /** 清掉输入区现有附件（可选 API 防御：宿主未装配 addAttachments/removeAttachment 时不影响正文流程）。 */
+  const removeDraftAttachments = useCallback((ids: readonly string[]): void => {
+    const remove = inputActions.removeAttachment
+    if (typeof remove !== 'function') return
+    for (const id of ids) remove.call(inputActions, id)
+  }, [inputActions])
+
+  /** 「增加待办」：存当前输入区 → 成功后清空输入区，并切到「待办」Tab 让用户看到刚存的那条。 */
+  const saveTodoFromComposer = useCallback(async (): Promise<void> => {
+    if (todoBusyRef.current) return
+    const attachmentIds = attachmentIdsOf(input)
+    todoBusyRef.current = true
+    try {
+      let files: { name: string; mediaType: string; data: string }[] = []
+      if (attachmentIds.length > 0) {
+        const resolve = conversationService?.resolveDraftAttachments
+        const attachments = typeof resolve === 'function' && conversationService !== undefined
+          ? resolve.call(conversationService, attachmentIds)
+          : []
+        if (attachments.length !== attachmentIds.length) throw new Error('有附件读取失败，未保存（请重试）')
+        files = await Promise.all(attachments.map((attachment) => fileToTodoPayload(attachment.file)))
+      }
+      if (currentDraft.trim() === '' && files.length === 0) {
+        showToast(TODO_EMPTY_TOAST)
+        return
+      }
+      await readTodoJson(await fetch(todoUrlPath('/todos'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          text: currentDraft,
+          files,
+          source: {
+            workspaceId: presetWorkspaceKey === NO_WORKSPACE_KEY ? '' : presetWorkspaceKey,
+            sessionId: String(sessionId ?? sessionIdOfSnapshot ?? ''),
+            workspaceTitle: String(workspaces?.items?.find((w: any) => w?.workspaceId === presetWorkspaceKey)?.title ?? ''),
+          },
+        }),
+      }))
+      // 存完即消费：先摘附件、再清正文（与输入区受控写入同一顺序）
+      removeDraftAttachments(attachmentIds)
+      inputActions.setDraft('')
+      setMenuTab('todo')
+      setDialogTab('todo')
+      showToast(TODO_SAVED_TEXT)
+      await refreshTodoList()
+    } catch (error) {
+      showToast(errorTextOf(error, '存为待办失败'))
+    } finally {
+      todoBusyRef.current = false
+    }
+  }, [currentDraft, input, inputActions, presetWorkspaceKey, refreshTodoList, removeDraftAttachments, sessionId, sessionIdOfSnapshot, showToast, workspaces])
+
+  /** 取回并消费一条待办：覆盖输入区（非空先确认）→ 恢复成功 → DELETE（不可恢复）。 */
+  const restoreTodo = useCallback(async (id: string): Promise<void> => {
+    if (todoBusyRef.current) return
+    const hasContent = currentDraft !== '' || attachmentIdsOf(input).length > 0
+    if (hasContent && todoConfirmId !== id) {
+      setTodoConfirmId(id)
+      return
+    }
+    setTodoConfirmId(null)
+    todoBusyRef.current = true
+    try {
+      const body = await readTodoJson(await fetch(todoUrlPath('/todos/' + encodeURIComponent(id))))
+      const files = (Array.isArray(body.files) ? body.files : []) as { name: string; mediaType: string; kind: 'image' | 'file'; data: string }[]
+      const currentIds = attachmentIdsOf(input)
+      if (files.length > 0) {
+        const create = conversationService?.createDrafts
+        const targetSession = String(sessionId ?? sessionIdOfSnapshot ?? '')
+        if (typeof create !== 'function' || conversationService === undefined || targetSession === '') {
+          throw new Error('附件无法恢复（会话服务不可用），待办已保留')
+        }
+        const browserFiles = files.map((file) => fileFromTodoPayload(file)).filter((file): file is File => file !== null)
+        if (browserFiles.length !== files.length) throw new Error('附件解码失败，待办已保留')
+        const addAttachments = inputActions.addAttachments
+        if (typeof addAttachments !== 'function') throw new Error('输入区不支持附件恢复，待办已保留')
+        removeDraftAttachments(currentIds)
+        const created = create.call(conversationService, targetSession, browserFiles)
+        const draftIds = created.map((item) => String(item.id))
+        const attached = addAttachments.call(inputActions, draftIds)
+        if (!attached) throw new Error('输入区繁忙，附件未恢复，待办已保留')
+      } else {
+        removeDraftAttachments(currentIds)
+      }
+      inputActions.setDraft(String(body.text ?? ''))
+      // 恢复成功后才消费 —— 上面的任何失败都 throw，待办保留（不丢用户数据）
+      await readTodoJson(await fetch(todoUrlPath('/todos/' + encodeURIComponent(id)), { method: 'DELETE' }))
+      showToast(TODO_RESTORED_TEXT)
+      await refreshTodoList()
+      // 取回后把焦点交还输入区；浮层全部收起（条目已消失，留着只会让人以为是没删掉）
+      closeCommandMenu(false)
+      closeCommandDialog()
+      focusComposerEnd()
+    } catch (error) {
+      showToast(TODO_CONSUME_FAILED + '：' + errorTextOf(error, '未知错误'))
+    } finally {
+      todoBusyRef.current = false
+    }
+  }, [closeCommandDialog, closeCommandMenu, currentDraft, input, inputActions, refreshTodoList, removeDraftAttachments, sessionId, sessionIdOfSnapshot, showToast, todoConfirmId])
 
   /** 关闭弹窗的脏检查：脏 → 先问（需求 4.5）；不脏 → 直接关。 */
   const requestCloseDialog = useCallback((): void => {
@@ -1412,6 +1704,8 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
         closeCommandMenu(true)
         return
       }
+      // 「待办」Tab 是"点一条取回并消费"的一次性列表：↑↓/Enter 的预存命令语义不适用。
+      if (menuTab !== 'preset') return
       if (event.key === 'ArrowDown') {
         event.preventDefault()
         setMenuActive((index) => (commandList.length === 0 ? 0 : (index + 1) % commandList.length))
@@ -1431,10 +1725,13 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [menuOpen, commandList, menuActive, closeCommandMenu, selectCommand])
+  }, [menuOpen, menuTab, commandList, menuActive, closeCommandMenu, selectCommand])
 
   // 菜单关闭时机：点外部 / 滚动 / resize（需求 3.5）；监听全部在 cleanup 收回（需求 7.4）。
   // scroll 用捕获：composer 内部滚动不会冒泡到 window，只有捕获阶段收得到。
+  // 例外（2026-11-07 用户现场 bug）：菜单列表自己的滚动是"看更多条目"，不是"页面滚走 ⇒ 菜单该关"。
+  //   捕获阶段的监听连列表内部滚动也会收到（target = .dsh-qa-menu-list）⇒ 必须先认出"滚动发生在菜单里"并放行，
+  //   否则 8 条以上时一滚滚轮菜单就消失，下面几条永远看不到。
   useEffect(() => {
     if (!menuOpen) return
     const onMouseDown = (event: MouseEvent): void => {
@@ -1443,7 +1740,12 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
       if (target !== null && commandButtonRef.current !== null && commandButtonRef.current.contains(target)) return
       closeCommandMenu(false)
     }
-    const onViewportChange = (): void => { closeCommandMenu(false) }
+    const onViewportChange = (event: Event): void => {
+      // resize 的 target 是 window（非 Node）；只有真实滚动源是 Node 时才谈"菜单内部滚动"。
+      const scrolled = event.target
+      if (scrolled instanceof Node && menuLayerRef.current !== null && menuLayerRef.current.contains(scrolled)) return
+      closeCommandMenu(false)
+    }
     document.addEventListener('mousedown', onMouseDown)
     window.addEventListener('scroll', onViewportChange, true)
     window.addEventListener('resize', onViewportChange)
@@ -1454,11 +1756,22 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
     }
   }, [menuOpen, closeCommandMenu])
 
+  // 「待办」Tab 打开/切换时拉取列表（「预存」Tab 不需要网络）。
+  useEffect(() => {
+    if (!menuOpen || menuTab !== 'todo') return
+    void refreshTodoList()
+  }, [menuOpen, menuTab, refreshTodoList])
+
+  useEffect(() => {
+    if (!commandDialogOpen || dialogTab !== 'todo') return
+    void refreshTodoList()
+  }, [commandDialogOpen, dialogTab, refreshTodoList])
+
   /**
    * 列表溢出探测（2026-10-04）：滚动条按 `ct-scrollbar-hidden` 是隐藏的，
    * 所以"还能往下滚"只能靠实测 `scrollHeight > clientHeight` 再用文字提示，
    * 否则 8 条以上时用户只会看到"少了几条"（用户现场就是这样丢掉第 7 条的）。
-   * 依赖带 commandRevision：增删命令后条数变了要重新判定。
+   * 依赖带 commandRevision：增删命令后条数变了要重新判定；v0.6.0 起也依赖 Tab 与待办条数。
    */
   useEffect(() => {
     if (!menuOpen) {
@@ -1467,7 +1780,7 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
     }
     const list = menuLayerRef.current?.querySelector('.dsh-qa-menu-list') ?? null
     setMenuListOverflow(list !== null && list.scrollHeight > list.clientHeight + 1)
-  }, [menuOpen, commandRevision])
+  }, [menuOpen, commandRevision, menuTab, todoList.length])
 
   // 编辑弹窗：Esc 关闭（脏则先问，不静默丢改动）。
   useEffect(() => {
@@ -1782,6 +2095,46 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
 
     : null
 
+  /**
+   * 待办列表行（菜单与弹窗共用一套语义）：左键 = 取回并消费（不可恢复）。
+   * 覆盖确认内联在该条目位置（不弹第二个窗口）；错误/载入/空态各自一行。
+   */
+  const renderTodoRows = (): any => {
+    const rows: any[] = []
+    if (todoError !== null) rows.push(createElement('div', { key: 'todo-error', className: 'dsh-qa-err' }, todoError))
+    if (todoLoading && todoList.length === 0) {
+      rows.push(createElement('div', { key: 'todo-loading', className: 'dsh-qa-empty' }, '正在读取待办…'))
+    }
+    if (!todoLoading && todoError === null && todoList.length === 0) {
+      rows.push(createElement('div', { key: 'todo-empty', className: 'dsh-qa-empty' }, TODO_EMPTY_STATE))
+    }
+    for (const todo of todoList) {
+      if (todoConfirmId === todo.id) {
+        rows.push(createElement(
+          'div',
+          { key: todo.id, className: 'dsh-qa-todo-confirm' },
+          createElement('span', { className: 'dsh-qa-meta-text' }, TODO_CONSUME_CONFIRM),
+          createElement('button', { type: 'button', className: 'dsh-qa-btn', onClick: () => setTodoConfirmId(null) }, '取消'),
+          createElement('button', { type: 'button', className: 'dsh-qa-btn dsh-qa-btn-danger', onClick: () => { void restoreTodo(todo.id) } }, '确定'),
+        ))
+        continue
+      }
+      rows.push(createElement(
+        'button',
+        {
+          key: todo.id,
+          type: 'button',
+          className: 'dsh-qa-menu-item dsh-qa-todo-item',
+          title: todo.preview === '' ? todo.title : todo.preview,
+          onClick: () => { void restoreTodo(todo.id) },
+        },
+        createElement('span', { className: 'dsh-qa-todo-title' }, todo.title),
+        createElement('span', { className: 'dsh-qa-todo-meta' }, formatTodoTime(todo.createdAt) + ' · ' + todoAttachmentCountText(todo.attachments.length)),
+      ))
+    }
+    return rows
+  }
+
   return createElement(
     'div',
     { ref: boxRef, style: { position: 'relative', display: 'flex', alignItems: 'center', gap: 4 } },
@@ -1835,36 +2188,67 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
               },
               createElement(
                 'div',
-                { className: 'dsh-qa-menu-head' },
-                createElement('span', { className: 'dsh-qa-head-title' }, COMMAND_LABEL),
-                createElement('span', { className: 'dsh-qa-head-count' }, String(commandList.length) + ' 条'),
+                { className: 'dsh-qa-menu-head dsh-qa-tab-head' },
+                createElement(
+                  'div',
+                  { className: 'dsh-qa-tabs', role: 'tablist' },
+                  createElement(
+                    'button',
+                    {
+                      type: 'button',
+                      role: 'tab',
+                      className: 'dsh-qa-tab' + (menuTab === 'preset' ? ' on' : ''),
+                      'aria-selected': menuTab === 'preset' ? 'true' : 'false',
+                      onClick: () => { setTodoConfirmId(null); setMenuTab('preset') },
+                    },
+                    TODO_TAB_PRESET,
+                  ),
+                  createElement(
+                    'button',
+                    {
+                      type: 'button',
+                      role: 'tab',
+                      className: 'dsh-qa-tab' + (menuTab === 'todo' ? ' on' : ''),
+                      'aria-selected': menuTab === 'todo' ? 'true' : 'false',
+                      onClick: () => { setTodoConfirmId(null); setMenuTab('todo') },
+                    },
+                    TODO_TAB_TODO,
+                  ),
+                ),
+                createElement(
+                  'button',
+                  { type: 'button', className: 'dsh-qa-btn dsh-qa-add-todo', onClick: () => { void saveTodoFromComposer() } },
+                  TODO_ADD_LABEL,
+                ),
               ),
               createElement(
                 'div',
-                { className: 'dsh-qa-menu-list' },
-                commandList.map((command, index) => createElement(
-                  'button',
-                  {
-                    key: command.id,
-                    type: 'button',
-                    role: 'menuitem',
-                    title: command.title,
-                    'aria-selected': index === menuActive ? 'true' : 'false',
-                    className: 'dsh-qa-menu-item' + (index === menuActive ? ' on' : ''),
-                    onMouseEnter: () => setMenuActive(index),
-                    onClick: () => selectCommand(command),
-                  },
-                  command.title,
-                )),
+                { className: 'dsh-qa-menu-list' + (menuTab === 'todo' ? ' dsh-qa-todo-list' : '') },
+                menuTab === 'preset'
+                  ? commandList.map((command, index) => createElement(
+                      'button',
+                      {
+                        key: command.id,
+                        type: 'button',
+                        role: 'menuitem',
+                        title: command.title,
+                        'aria-selected': index === menuActive ? 'true' : 'false',
+                        className: 'dsh-qa-menu-item' + (index === menuActive ? ' on' : ''),
+                        onMouseEnter: () => setMenuActive(index),
+                        onClick: () => selectCommand(command),
+                      },
+                      command.title,
+                    ))
+                  : renderTodoRows(),
               ),
               createElement(
                 'div',
                 { className: 'dsh-qa-menu-foot' },
-                createElement('span', { className: 'dsh-qa-meta-text' }, '左键插入正文 · 右键录入/编辑'),
+                createElement('span', { className: 'dsh-qa-meta-text' }, menuTab === 'preset' ? '左键插入正文 · 右键录入/编辑' : TODO_LIST_HINT),
                 menuListOverflow
                   ? createElement('span', { className: 'dsh-qa-menu-more' }, COMMAND_MENU_OVERFLOW_HINT)
                   : null,
-                createElement('button', { type: 'button', className: 'dsh-qa-btn', onClick: openCommandDialog }, '管理'),
+                createElement('button', { type: 'button', className: 'dsh-qa-btn', onClick: () => openCommandDialog(menuTab) }, '管理'),
               ),
             )
           : null,
@@ -1885,11 +2269,40 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
               },
               createElement(
                 'div',
-                { className: 'dsh-qa-head' },
-                createElement('span', { className: 'dsh-qa-head-title' }, COMMAND_LABEL),
-                createElement('span', { className: 'dsh-qa-head-count' }, String(commandList.length) + ' 条'),
+                { className: 'dsh-qa-head dsh-qa-tab-head' },
+                createElement(
+                  'div',
+                  { className: 'dsh-qa-tabs', role: 'tablist' },
+                  createElement(
+                    'button',
+                    {
+                      type: 'button',
+                      role: 'tab',
+                      className: 'dsh-qa-tab' + (dialogTab === 'preset' ? ' on' : ''),
+                      'aria-selected': dialogTab === 'preset' ? 'true' : 'false',
+                      onClick: () => { setTodoConfirmId(null); setDialogTab('preset') },
+                    },
+                    TODO_TAB_PRESET,
+                  ),
+                  createElement(
+                    'button',
+                    {
+                      type: 'button',
+                      role: 'tab',
+                      className: 'dsh-qa-tab' + (dialogTab === 'todo' ? ' on' : ''),
+                      'aria-selected': dialogTab === 'todo' ? 'true' : 'false',
+                      onClick: () => { setTodoConfirmId(null); setDialogTab('todo') },
+                    },
+                    TODO_TAB_TODO,
+                  ),
+                ),
+                createElement(
+                  'button',
+                  { type: 'button', className: 'dsh-qa-btn dsh-qa-add-todo', onClick: () => { void saveTodoFromComposer() } },
+                  TODO_ADD_LABEL,
+                ),
               ),
-              createElement(
+              dialogTab === 'preset' ? createElement(
                 'div',
                 { className: 'dsh-qa-body' },
                 commandList.length === 0
@@ -1965,8 +2378,8 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
                       createElement('button', { type: 'button', className: 'dsh-qa-btn dsh-qa-btn-danger', onClick: confirmDiscard }, '放弃'),
                     )
                   : null,
-              ),
-              createElement(
+              ) : createElement('div', { className: 'dsh-qa-body' }, renderTodoRows()),
+              dialogTab === 'preset' ? createElement(
                 'div',
                 { className: 'dsh-qa-footer' },
                 createElement('span', { className: 'dsh-qa-meta-text' }, editingCommandId === null ? '新增指令' : '正在编辑'),
@@ -1981,6 +2394,15 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
                     { type: 'button', className: 'dsh-qa-btn dsh-qa-btn-primary', onClick: saveCommandDraft },
                     editingCommandId === null ? '新增' : '保存修改',
                   ),
+                  createElement('button', { type: 'button', className: 'dsh-qa-btn', onClick: requestCloseDialog }, '关闭'),
+                ),
+              ) : createElement(
+                'div',
+                { className: 'dsh-qa-footer' },
+                createElement('span', { className: 'dsh-qa-meta-text' }, TODO_LIST_HINT),
+                createElement(
+                  'div',
+                  { className: 'dsh-qa-actions' },
                   createElement('button', { type: 'button', className: 'dsh-qa-btn', onClick: requestCloseDialog }, '关闭'),
                 ),
               ),

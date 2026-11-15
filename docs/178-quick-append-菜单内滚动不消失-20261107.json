@@ -1,0 +1,99 @@
+{
+  "at": "2026-11-07T14:56:31.036Z",
+  "base": "http://127.0.0.1:3090/",
+  "checks": [
+    {
+      "name": "S0 页面加载的 dsh-quick-append 客户端产物包含本次滚动守卫（修复版已上线）",
+      "ok": true,
+      "detail": {
+        "url": "http://127.0.0.1:3090/plugins/??@deepseek-ai/dsh-client-ui-trajectory/client.js,xllh-alert-hub/client.js,@dsh-external/dsh-dialogue-alert-message/client.js,@deepseek-ai/dsh-experimental-client-ui-agent-team/client.js,@dsh-external/dsh-anime",
+        "status": 200,
+        "bytes": 8495544,
+        "hasScrollGuard": true
+      }
+    },
+    {
+      "name": "A1 8 条时列表可滚动",
+      "ok": true,
+      "detail": {
+        "menuOpen": true,
+        "items": 8,
+        "scrollable": true,
+        "scrollTop": 0,
+        "lastText": "E2E-预存命令-8",
+        "lastHit": false
+      }
+    },
+    {
+      "name": "A2 滚轮滚列表后菜单仍在（不再消失）",
+      "ok": true,
+      "detail": {
+        "menuOpen": true,
+        "items": 8,
+        "scrollable": true,
+        "scrollTop": 22,
+        "lastText": "E2E-预存命令-8",
+        "lastHit": true
+      }
+    },
+    {
+      "name": "A3 滚动生效且能滚到最后一条（第 8 条可见可点）",
+      "ok": true,
+      "detail": {
+        "scrollTop": 22,
+        "lastText": "E2E-预存命令-8",
+        "lastHit": true
+      }
+    },
+    {
+      "name": "B1 菜单外滚动仍关闭菜单（原有关闭语义不变）",
+      "ok": true,
+      "detail": {
+        "menuOpen": false,
+        "listPresent": false
+      }
+    },
+    {
+      "name": "C1 20 条滚到底：菜单仍在、第 20 条可见可点",
+      "ok": true,
+      "detail": {
+        "menuOpen": true,
+        "items": 20,
+        "scrollable": true,
+        "scrollTop": 430,
+        "lastText": "E2E-批量-20",
+        "lastHit": true
+      }
+    },
+    {
+      "name": "D1 全程无页面/控制台错误",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "D2 无 4xx/5xx 资源加载（若有须与本插件无关且为环境既有噪声）",
+      "ok": true,
+      "detail": []
+    }
+  ],
+  "served": {
+    "url": "http://127.0.0.1:3090/plugins/??@deepseek-ai/dsh-client-ui-trajectory/client.js,xllh-alert-hub/client.js,@dsh-external/dsh-dialogue-alert-message/client.js,@deepseek-ai/dsh-experimental-client-ui-agent-team/client.js,@dsh-external/dsh-anime",
+    "status": 200,
+    "bytes": 8495544,
+    "hasScrollGuard": true
+  },
+  "errors": [],
+  "screenshots": [
+    "docs/178-quick-append-菜单内滚动不消失-20261107.png"
+  ],
+  "auth": {
+    "mode": "cookie",
+    "reason": "持久密钥自签 cookie（跨宿主重启稳定）"
+  },
+  "realWheel": "real wheel",
+  "summary": {
+    "total": 8,
+    "pass": 8,
+    "fail": 0
+  }
+}

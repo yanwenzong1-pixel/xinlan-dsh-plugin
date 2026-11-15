@@ -34,6 +34,20 @@ DSH 输入区（composer）右侧的两个工具按钮：
 - 图层：既有「点击追加」弹层 = 100（v0.5.3 起挂在 body、真正参与根层叠）；预存命令
   `COMMAND_LAYER = { menu: 110, mask: 110, dialog: 111 }`（`src/lib/command-store.ts:49`）。
 
+### 「待办」Tab（v0.6.0，2026-11-10 用户需求）
+
+- **位置**：上拉菜单与右键弹窗的头部都改为「预存 / 待办」两个 Tab；**最右侧**（原「N 条」计数位）是
+  **「增加待办」**按钮（文案常量见 `src/lib/todo-store.ts`，逐字锁定）。
+- **存（消费输入区）**：点「增加待办」把**当前输入区的正文 + 全部图片/附件**写进本地文件仓
+  `<DSH_HOME>/storages/dsh-quick-append-todos/<id>/`（`content.md` + `meta.json` + `files/NN-name`），
+  成功后**清空输入区**并自动切到「待办」Tab。
+- **取回（消费待办）**：在「待办」Tab 点一条 → 正文覆盖输入区、图片/附件挂回输入区；
+  **成功后才删除该待办**（删除后不可恢复）；输入区非空时先内联确认（取消则保留待办）。
+- **失败保留**：取附件、解码、恢复、删除任一环节失败都会保留待办并给可见错误提示，不静默丢数据。
+- **宿主 API**：`POST/GET /@dsh-external/dsh-quick-append/api/todos`、`GET/DELETE …/todos/<id>`；
+  存储根由 `DSH_HOME` 决定（缺失回落 `~/.dsh`）；`id` 白名单 + 文件名净化防目录穿越。
+- 详见 `docs/179-quick-append-待办-20261110.md`。
+
 ## 二、三条链路
 
 ### 1. LLM 优化（宿主策略单点，v0.3.1 起）
@@ -182,7 +196,7 @@ react / react-dom / dsh-client-ui-slots / dsh-client-ui-conversation / tsdown / 
 $env:DSH_AUTH_HELPER = "C:\...\dsh-auth-cookie.mjs"
 $env:PW_PATH         = "C:\...\playwright\index.js"
 node scripts/e2e-preset-workspace.mjs    # 追加文案按工作区隔离（20 项）
-node scripts/e2e-preset-commands.mjs     # 预存命令菜单/弹窗（64 项，含 computed style 与几何实测）
+node scripts/e2e-preset-commands.mjs     # 预存命令菜单/弹窗/待办（81 项，含 computed style、几何实测、真实滚轮滚动与待办 T 组）
 ```
 
 ## 八、注意事项与坑
@@ -226,6 +240,54 @@ node scripts/e2e-preset-commands.mjs     # 预存命令菜单/弹窗（64 项，
 
 以下为历史记录，条目按时间倒序保留原文（**注意 v0.3.0 一节里的「模型/思考强度可在设置里覆盖」
 已被 v0.3.1 的宿主策略单点取代**，勿照该节配置）。
+
+## v0.6.0 — 「待办」Tab：把当前输入区内容存本地文件仓，之后取回并消费（2026-11-10）
+
+**用户需求（逐字要点）**：预存命令弹窗加一个「待办」Tab；Tab 栏同一行最右（原「8 条」位置）改成
+「增加待办」按钮；点击后把输入框里贴的所有内容（文字、图片、附件等）**单独**存到本地文件缓存文件夹；
+后期通过「待办」Tab 列表随时调取。用户补充裁决：**存完清空输入框**（消费）；取回时**覆盖输入框**
+（非空先确认）；**取回成功即删除该待办**（消费，不可恢复）；不需要单独的删除按钮（点一次就消费掉）。
+
+**实现**：
+
+- 头部分别在**上拉菜单与右键弹窗**改为「预存 / 待办」Tab + 最右「增加待办」（替换原「N 条」计数位）。
+- **存**：客户端取 `InputState.attachmentIds` → `conversation.resolveDraftAttachments()` 拿浏览器 `File`
+  → base64 上传 → 宿主写入 `<DSH_HOME>/storages/dsh-quick-append-todos/<id>/`（`content.md` +
+  `meta.json` + `files/NN-name`，先写 `.tmp-<id>` 再 rename，半成品不可见）；成功后清空输入区并切到「待办」Tab。
+- **取回**：`GET /todos/<id>` → 正文 `inputActions.setDraft()` 覆盖 + 附件经
+  `conversation.createDrafts()`/`inputActions.addAttachments()` 挂回输入区；**恢复成功后才
+  `DELETE /todos/<id>`**，任一环节失败都 throw 并保留待办（不丢用户数据）。
+- **校验**：`id` 白名单（目录穿越防护）、文件名净化、单文件 16MB / 总 48MB / 20 个附件 / 正文 200KB 上限；
+  坏输入 400 + 可读原因，IO 错误 500。
+- **门禁**：`test/todo-store.test.mjs`（11 例叶子）、`test/todo-files.test.mjs`（8 例真实 fs 仓）、
+  `test/todo-wiring.test.mjs`（7 例客户端+宿主接线）；真机 `e2e-preset-commands.mjs` 新增 T0–T9
+  （接口/空态/存入落盘清空/取回消费/覆盖确认/附件恢复/400 校验/弹窗 Tab/收尾清理）。
+- 变更详情与实测读数见 `docs/179-quick-append-待办-20261110.md`。
+
+## v0.5.4 — 菜单内滚动不再关闭菜单：8 条以上时滚轮一滚菜单就消失（2026-11-07）
+
+**症状（用户现场）**：「预存命令」8 条，左键上拉菜单装不下全部条目；用鼠标滚轮在列表内上下滚动时
+**整个菜单直接消失**，下面的条目永远看不到（用户截图：列表只露出 7 条多一点）。
+
+**根因（源码级确证）**：菜单的「滚动即关闭」监听挂在 `window` 的**捕获阶段**
+（`window.addEventListener('scroll', onViewportChange, true)`）。捕获阶段连 `.dsh-qa-menu-list`
+**自身**的滚动也会收到 —— 事件 target 是列表元素，处理器却不看 target、直接 `closeCommandMenu(false)`
+⇒ 一滚滚轮菜单就被关掉。既有真机门禁（F21/F26 等）只断言「列表能滚 / 最后一条在面板内」，都是
+**先滚再量**，量完从不断言「菜单还在」，所以长期假绿。
+
+**修法**：滚动关闭处理器先认「滚动源」——`event.target` 是 Node 且落在菜单面板内
+（`menuLayerRef.current.contains(target)`）⇒ 这是「看更多条目」，放行；否则（页面/composer 滚动、
+resize 的 window target）仍按需求 3.5 关闭菜单。`resize` 的 target 不是 Node，用 `instanceof Node` 区分。
+
+**门禁**：`command-wiring.test.mjs` 新增 **K8b**（守卫必须存在、且判断在关闭之前）；真机
+`e2e-preset-commands.mjs` 新增 **F26b**（真实滚轮滚 20 条列表：菜单仍在 + 真的滚动了 + 第 20 条可点），
+并把 F11b 语义写清为「**菜单外**滚动仍关闭」。`node --test` **251 例（250 pass / 1 skip）**。
+
+**真机验证（2026-11-07，dev 3090，Chromium headless，1280×800）**：8 条（用户条数）→ 列表可滚；
+真实滚轮滚动后菜单仍在、第 8 条可见可点；20 条滚到底第 20 条可点；菜单外滚动仍关闭；页面 0 错误、
+0 个 4xx 资源。证据 `docs/178-quick-append-菜单内滚动不消失-20261107.png` / `.json`。
+
+![修复后：8 条时滚轮在列表内滚动，菜单保持打开并能看到第 8 条](../docs/178-quick-append-菜单内滚动不消失-20261107.png)
 
 ## v0.5.3 — 右键编辑面板不再被侧栏压住、窄窗不再跑出屏幕（2026-10-19）
 

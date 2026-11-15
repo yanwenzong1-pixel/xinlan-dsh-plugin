@@ -106,7 +106,7 @@ test('K7 选中即插入正文：拼接走叶子、写回走既有 setDraft、�
   assert.match(raw, /caretTimerRef/, '光标落位必须可取消（组件卸载时收回计时器，不留孤儿任务）')
 })
 
-test('K8 关闭时机齐全且监听可回收：再点/Esc/点外部/滚动/resize', () => {
+test('K8 关闭时机齐全且监听可回收：再点/Esc/点外部/滚动/resize（菜单内滚动除外）', () => {
   for (const token of [
     "addEventListener('mousedown'", "removeEventListener('mousedown'",
     "addEventListener('scroll'", "removeEventListener('scroll'",
@@ -119,6 +119,19 @@ test('K8 关闭时机齐全且监听可回收：再点/Esc/点外部/滚动/resi
   assert.match(raw, /,\s*true\)/, 'scroll 监听必须用捕获（否则 composer 内部滚动收不到）')
   const body = bodyFrom('const closeCommandMenu = useCallback(', '\n  const openCommandMenu = useCallback(')
   assert.match(body, /setMenuOpen\(false\)/, '关闭必须落状态')
+})
+
+test('K8b 菜单列表自身滚动不得关闭菜单（2026-11-07 现场 bug：滚轮一滚菜单就消失）', () => {
+  // 捕获阶段的 window scroll 监听连 .dsh-qa-menu-list 的内部滚动也会收到；
+  // 关闭前必须先判断"滚动是否发生在菜单面板内"，是则放行。
+  const handler = bodyFrom("const onViewportChange = (event: Event)", "document.addEventListener('mousedown'")
+  assert.ok(handler.includes('menuLayerRef.current.contains('),
+    '滚动关闭处理器没有识别"滚动源在菜单内" —— 列表一滚菜单就会被关掉，8 条以上永远看不到下面的条目')
+  assert.match(handler, /return/, '菜单内部滚动必须提前返回（不关菜单）')
+  const containsAt = handler.indexOf('contains(')
+  const closeAt = handler.indexOf('closeCommandMenu(')
+  assert.ok(containsAt > 0 && closeAt > containsAt, '必须先判菜单内部滚动、再决定是否关闭（顺序反了等于没修）')
+  assert.match(handler, /event\.target/, '必须用事件 target 判断滚动源（不能靠全局标志位猜）')
 })
 
 // ── K9..K10 互斥与右键 ──────────────────────────────────────────────────

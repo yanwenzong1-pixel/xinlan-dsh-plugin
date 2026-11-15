@@ -31,6 +31,8 @@ import {
   buildOptimizeUserText,
   validateImagePayloads,
 } from './lib/optimize.js'
+import { createTodoStore, resolveTodoRoot, TodoInputError } from './lib/todo-files.js'
+import { TODO_API_PATH } from './lib/todo-store.js'
 
 export const name = '@dsh-external/dsh-quick-append'
 // 铁律 3：访问 ctx.llm / ctx.attachments 前必须写入 inject。
@@ -89,16 +91,69 @@ function finishError(finish: { kind: string; failure?: { message?: string; code?
 
 export function apply(ctx: Context): void {
   const webServer = (ctx as any).webServer
+  const todoStore = createTodoStore(resolveTodoRoot())
   ctx.effect(() => webServer.register({
     kind: 'prefix',
-    path: '/@dsh-external/dsh-quick-append/api',
+    path: TODO_API_PATH,
     handler: async (req: any, res: any) => {
-      if (req.method !== 'POST') {
-        res.writeHead(405, { 'content-type': 'application/json; charset=utf-8' })
-        res.end(JSON.stringify({ ok: false, error: 'method not allowed' }))
-        return
+      const rel = routePathOf(req.url)
+      try {
+        if (rel === '/optimize' && req.method === 'POST') {
+          await handleOptimize(ctx, req, res)
+          return
+        }
+        if (rel === '/todos' && req.method === 'POST') {
+          const meta = await todoStore.create(await readJsonBody(req))
+          writeJson(res, 200, { ok: true, todo: meta })
+          return
+        }
+        if (rel === '/todos' && req.method === 'GET') {
+          const { todos, skipped } = await todoStore.list()
+          writeJson(res, 200, { ok: true, todos, skipped })
+          return
+        }
+        const match = /^\/todos\/([A-Za-z0-9-]{8,64})$/.exec(rel)
+        if (match !== null && req.method === 'GET') {
+          const detail = await todoStore.read(match[1])
+          writeJson(res, 200, { ok: true, todo: detail.meta, text: detail.text, files: detail.files })
+          return
+        }
+        if (match !== null && req.method === 'DELETE') {
+          writeJson(res, 200, { ok: true, removed: await todoStore.remove(match[1]) })
+          return
+        }
+        writeJson(res, 404, { ok: false, error: 'not found' })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        writeJson(res, error instanceof TodoInputError ? 400 : 500, { ok: false, error: message })
       }
-      let payload: Record<string, unknown>
+    },
+  }), '@dsh-external/dsh-quick-append: api')
+}
+
+/** 从 req.url 中取出 API 前缀之后的相对路径（含查询串时先剥查询）。 */
+function routePathOf(url: unknown): string {
+  const raw = typeof url === 'string' ? url : ''
+  const path = raw.split('?')[0] ?? ''
+  return path.startsWith(TODO_API_PATH) ? path.slice(TODO_API_PATH.length) : ''
+}
+
+function writeJson(res: any, status: number, payload: unknown): void {
+  try {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+    res.end(JSON.stringify(payload))
+  } catch {
+    /* 连接已断：不再写响应 */
+  }
+}
+
+/** 优化接口（v0.6.0 起挂在 `/api/optimize`；原 `/api` 单路由逻辑整体迁到这里）。 */
+async function handleOptimize(ctx: Context, req: any, res: any): Promise<void> {
+  if (req.method !== 'POST') {
+    writeJson(res, 405, { ok: false, error: 'method not allowed' })
+    return
+  }
+  let payload: Record<string, unknown>
       try {
         payload = await readJsonBody(req)
       } catch (error) {
@@ -231,8 +286,5 @@ export function apply(ctx: Context): void {
       }
       // 循环耗尽（理论不可达：attempt 2 必走 500 分支；防御性兜底）
       if (res.writableEnded || res.destroyed) return
-      res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ ok: false, error: '优化失败（重试耗尽）' }))
-    },
-  }), '@dsh-external/dsh-quick-append: optimize api')
+      writeJson(res, 500, { ok: false, error: '优化失败（重试耗尽）' })
 }

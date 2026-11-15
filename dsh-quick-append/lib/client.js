@@ -756,6 +756,36 @@ window.__ModuleLoader__.load({
 			return (Number.isFinite(now) ? now : 0) < state.deadline;
 		}
 		//#endregion
+		//#region src/lib/todo-store.ts
+		/** 宿主 API 前缀（与 src/index.ts 的 webServer.register path 同一来源）。 */
+		const TODO_API_PATH = "/@dsh-external/dsh-quick-append/api";
+		/** Tab 栏文案（需求原文，锁定）。 */
+		const TODO_TAB_PRESET = "预存";
+		const TODO_TAB_TODO = "待办";
+		/** Tab 栏最右侧按钮文案（需求原文，锁定；替换原「N 条」计数位置）。 */
+		const TODO_ADD_LABEL = "增加待办";
+		/** 用户可见固定文案。 */
+		const TODO_EMPTY_TOAST = "输入框里没有可存的内容（先写点文字或贴图）";
+		const TODO_SAVED_TEXT = "已存为待办（输入框已清空）";
+		const TODO_RESTORED_TEXT = "已取回待办，该条已消费删除（不可恢复）";
+		const TODO_CONSUME_CONFIRM = "取回会覆盖输入框现有内容，且该待办会被删除（不可恢复），继续？";
+		const TODO_EMPTY_STATE = "还没有待办：点右上角「增加待办」把当前输入框内容存起来";
+		const TODO_LIST_HINT = "左键取回并消费 · 取回后不可恢复";
+		const TODO_LOAD_FAILED = "待办列表读取失败：";
+		/** 列表时间：`MM-DD HH:mm`（本地时区）；非法时间给 `—`，绝不抛。 */
+		function formatTodoTime(iso) {
+			if (typeof iso !== "string" || iso.trim() === "") return "—";
+			const at = new Date(iso);
+			if (Number.isNaN(at.getTime())) return "—";
+			const pad = (n) => String(n).padStart(2, "0");
+			return `${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+		}
+		/** 附件数量文案（列表行右侧）。 */
+		function todoAttachmentCountText(count) {
+			const n = typeof count === "number" && Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+			return n === 0 ? "无附件" : `${String(n)} 个附件`;
+		}
+		//#endregion
 		//#region src/client/index.ts
 		/**
 		* @dsh-external/dsh-quick-append — client half.
@@ -801,6 +831,47 @@ window.__ModuleLoader__.load({
 		const SKIN_ID = "dsh-quick-append-skin";
 		/** apply 时捕获的会话服务（卸载/热重载由模块级变量重新赋值，组件卸载即释放）。 */
 		let conversationService;
+		/** 输入区当前附件 id：新版 InputState 叫 attachmentIds；旧字段 imageIds 仅作兜底。 */
+		function attachmentIdsOf(input) {
+			const ids = input?.attachmentIds ?? input?.imageIds ?? [];
+			return Array.isArray(ids) ? ids.map((id) => String(id)) : [];
+		}
+		/** 待办接口 URL（前缀与宿主 webServer.register 同源，见 lib/todo-store 的 TODO_API_PATH）。 */
+		function todoUrlPath(suffix) {
+			return TODO_API_PATH + suffix;
+		}
+		/** File → 待办创建请求里的 base64 附件。 */
+		async function fileToTodoPayload(file) {
+			const buffer = await file.arrayBuffer();
+			return {
+				name: file.name === "" ? "attachment" : file.name,
+				mediaType: file.type === "" ? "application/octet-stream" : file.type,
+				data: bytesToBase64(buffer)
+			};
+		}
+		/** 待办回读附件 → 浏览器 File（恢复时交给 conversation.createDrafts）。 */
+		function fileFromTodoPayload(file) {
+			try {
+				const binary = atob(file.data);
+				const bytes = new Uint8Array(binary.length);
+				for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+				return new File([bytes], file.name, { type: file.mediaType });
+			} catch {
+				return null;
+			}
+		}
+		function errorTextOf(error, fallback) {
+			return error instanceof Error && error.message !== "" ? error.message : fallback;
+		}
+		/** 统一解析宿主 JSON 响应：非 2xx / ok!==true 一律抛（错误文案直接给用户看）。 */
+		async function readTodoJson(response) {
+			const body = await response.json().catch(() => null);
+			if (!response.ok || body === null || body.ok !== true) {
+				const detail = body !== null && typeof body.error === "string" && body.error !== "" ? body.error : "HTTP " + String(response.status);
+				throw new Error(detail);
+			}
+			return body;
+		}
 		/** 按钮名称：title 与 aria-label 必须同源（图标按钮的可访问名唯一来源，需求 2.1）。 */
 		const COMMAND_LABEL = "预存命令";
 		/** 「点击追加」的闪电图标路径（原内联字面量，抽成常量只为让两个图标共用同一份 svg 属性）。 */
@@ -1397,6 +1468,87 @@ window.__ModuleLoader__.load({
 .dsh-qa-confirm .dsh-qa-meta-text {
   color: var(--al-danger, #F25056);
 }
+/* ── 「待办」Tab 栏（v0.6.0）──────────────────────────────────────────────
+   Tab 在左、最右侧是「增加待办」（替换原「N 条」计数位，用户 2026-11-10 指定位置）。
+   复用 .dsh-qa-menu-head / .dsh-qa-head 的骨架（flex + 1px 分割线 + 10px 底距）。 */
+.dsh-qa-tab-head {
+  gap: 8px;
+}
+.dsh-qa-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 4px;
+}
+.dsh-qa-tab {
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--al-text2, #9AA3B2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.dsh-qa-tab:hover {
+  color: var(--al-text, #E6E9EF);
+  background: rgba(120, 140, 170, 0.10);
+}
+.dsh-qa-tab.on {
+  color: var(--al-text, #E6E9EF);
+  background: rgba(147, 136, 255, 0.14);
+  border-color: rgba(147, 136, 255, 0.36);
+}
+.dsh-qa-add-todo {
+  flex: none;
+  padding: 4px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* 待办列表：一行 = 标题 + 时间/附件数；点击 = 取回并消费（取回后该条不可恢复）。 */
+.dsh-qa-todo-list {
+  gap: 4px;
+}
+.dsh-qa-todo-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dsh-qa-todo-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.dsh-qa-todo-meta {
+  flex: none;
+  font-size: 11px;
+  color: var(--al-text3, #606B7C);
+  font-variant-numeric: tabular-nums;
+}
+.dsh-qa-todo-item .dsh-qa-todo-title {
+  text-align: left;
+}
+/* 取回前的覆盖确认（输入区非空）：内联一行，不挡列表其他条目。 */
+.dsh-qa-todo-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(242, 80, 86, 0.30);
+  border-radius: 8px;
+  background: rgba(242, 80, 86, 0.10);
+}
+.dsh-qa-todo-confirm .dsh-qa-meta-text {
+  flex: 1 1 auto;
+  color: var(--al-danger, #F25056);
+  font-size: 11px;
+  line-height: 1.5;
+}
 `;
 		function ensureSkinStyle() {
 			if (typeof document === "undefined" || document.getElementById(SKIN_ID) !== null) return;
@@ -1630,6 +1782,13 @@ window.__ModuleLoader__.load({
 			const [discardConfirm, setDiscardConfirm] = (0, react.useState)(false);
 			const [discardIntent, setDiscardIntent] = (0, react.useState)("close");
 			const [layerHost, setLayerHost] = (0, react.useState)(null);
+			const [menuTab, setMenuTab] = (0, react.useState)("preset");
+			const [dialogTab, setDialogTab] = (0, react.useState)("preset");
+			const [todoList, setTodoList] = (0, react.useState)([]);
+			const [todoLoading, setTodoLoading] = (0, react.useState)(false);
+			const [todoError, setTodoError] = (0, react.useState)(null);
+			const [todoConfirmId, setTodoConfirmId] = (0, react.useState)(null);
+			const todoBusyRef = (0, react.useRef)(false);
 			const commandButtonRef = (0, react.useRef)(null);
 			const menuLayerRef = (0, react.useRef)(null);
 			const dialogLayerRef = (0, react.useRef)(null);
@@ -1759,6 +1918,8 @@ window.__ModuleLoader__.load({
 			const closeCommandMenu = (0, react.useCallback)((refocus) => {
 				setMenuOpen(false);
 				setMenuLine(null);
+				setMenuTab("preset");
+				setTodoConfirmId(null);
 				if (refocus) commandButtonRef.current?.focus();
 			}, []);
 			const openCommandMenu = (0, react.useCallback)(() => {
@@ -1802,13 +1963,17 @@ window.__ModuleLoader__.load({
 				setDiscardConfirm(false);
 				setDeleteConfirm(null);
 				setCommandError(null);
+				setDialogTab("preset");
+				setTodoConfirmId(null);
 			}, []);
-			const openCommandDialog = (0, react.useCallback)(() => {
+			const openCommandDialog = (0, react.useCallback)((initialTab = "preset") => {
 				setMenuOpen(false);
 				setMenuLine(null);
 				setEditing(false);
 				resetCommandDraft();
 				setDeleteConfirm(null);
+				setDialogTab(initialTab);
+				setCommandDialogOpen(true);
 				setDialogPlacement(centerPlacementOf({
 					panelWidth: 380,
 					panelHeight: 460,
@@ -1817,7 +1982,6 @@ window.__ModuleLoader__.load({
 						height: window.innerHeight
 					}
 				}));
-				setCommandDialogOpen(true);
 			}, [resetCommandDraft]);
 			const beginEditCommand = (0, react.useCallback)((command) => {
 				setEditingCommandId(command.id);
@@ -1893,6 +2057,127 @@ window.__ModuleLoader__.load({
 				inputActions,
 				closeCommandMenu
 			]);
+			const refreshTodoList = (0, react.useCallback)(async () => {
+				setTodoLoading(true);
+				try {
+					const body = await readTodoJson(await fetch(todoUrlPath("/todos")));
+					setTodoList(Array.isArray(body.todos) ? body.todos : []);
+					setTodoError(Number(body.skipped) > 0 ? "有 " + String(body.skipped) + " 条待办数据损坏，已跳过" : null);
+				} catch (error) {
+					setTodoError(TODO_LOAD_FAILED + errorTextOf(error, "网络错误"));
+				} finally {
+					setTodoLoading(false);
+				}
+			}, []);
+			/** 清掉输入区现有附件（可选 API 防御：宿主未装配 addAttachments/removeAttachment 时不影响正文流程）。 */
+			const removeDraftAttachments = (0, react.useCallback)((ids) => {
+				const remove = inputActions.removeAttachment;
+				if (typeof remove !== "function") return;
+				for (const id of ids) remove.call(inputActions, id);
+			}, [inputActions]);
+			/** 「增加待办」：存当前输入区 → 成功后清空输入区，并切到「待办」Tab 让用户看到刚存的那条。 */
+			const saveTodoFromComposer = (0, react.useCallback)(async () => {
+				if (todoBusyRef.current) return;
+				const attachmentIds = attachmentIdsOf(input);
+				todoBusyRef.current = true;
+				try {
+					let files = [];
+					if (attachmentIds.length > 0) {
+						const resolve = conversationService?.resolveDraftAttachments;
+						const attachments = typeof resolve === "function" && conversationService !== void 0 ? resolve.call(conversationService, attachmentIds) : [];
+						if (attachments.length !== attachmentIds.length) throw new Error("有附件读取失败，未保存（请重试）");
+						files = await Promise.all(attachments.map((attachment) => fileToTodoPayload(attachment.file)));
+					}
+					if (currentDraft.trim() === "" && files.length === 0) {
+						showToast(TODO_EMPTY_TOAST);
+						return;
+					}
+					await readTodoJson(await fetch(todoUrlPath("/todos"), {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({
+							text: currentDraft,
+							files,
+							source: {
+								workspaceId: presetWorkspaceKey === "__no-workspace__" ? "" : presetWorkspaceKey,
+								sessionId: String(sessionId ?? sessionIdOfSnapshot ?? ""),
+								workspaceTitle: String(workspaces?.items?.find((w) => w?.workspaceId === presetWorkspaceKey)?.title ?? "")
+							}
+						})
+					}));
+					removeDraftAttachments(attachmentIds);
+					inputActions.setDraft("");
+					setMenuTab("todo");
+					setDialogTab("todo");
+					showToast(TODO_SAVED_TEXT);
+					await refreshTodoList();
+				} catch (error) {
+					showToast(errorTextOf(error, "存为待办失败"));
+				} finally {
+					todoBusyRef.current = false;
+				}
+			}, [
+				currentDraft,
+				input,
+				inputActions,
+				presetWorkspaceKey,
+				refreshTodoList,
+				removeDraftAttachments,
+				sessionId,
+				sessionIdOfSnapshot,
+				showToast,
+				workspaces
+			]);
+			/** 取回并消费一条待办：覆盖输入区（非空先确认）→ 恢复成功 → DELETE（不可恢复）。 */
+			const restoreTodo = (0, react.useCallback)(async (id) => {
+				if (todoBusyRef.current) return;
+				if ((currentDraft !== "" || attachmentIdsOf(input).length > 0) && todoConfirmId !== id) {
+					setTodoConfirmId(id);
+					return;
+				}
+				setTodoConfirmId(null);
+				todoBusyRef.current = true;
+				try {
+					const body = await readTodoJson(await fetch(todoUrlPath("/todos/" + encodeURIComponent(id))));
+					const files = Array.isArray(body.files) ? body.files : [];
+					const currentIds = attachmentIdsOf(input);
+					if (files.length > 0) {
+						const create = conversationService?.createDrafts;
+						const targetSession = String(sessionId ?? sessionIdOfSnapshot ?? "");
+						if (typeof create !== "function" || conversationService === void 0 || targetSession === "") throw new Error("附件无法恢复（会话服务不可用），待办已保留");
+						const browserFiles = files.map((file) => fileFromTodoPayload(file)).filter((file) => file !== null);
+						if (browserFiles.length !== files.length) throw new Error("附件解码失败，待办已保留");
+						const addAttachments = inputActions.addAttachments;
+						if (typeof addAttachments !== "function") throw new Error("输入区不支持附件恢复，待办已保留");
+						removeDraftAttachments(currentIds);
+						const draftIds = create.call(conversationService, targetSession, browserFiles).map((item) => String(item.id));
+						if (!addAttachments.call(inputActions, draftIds)) throw new Error("输入区繁忙，附件未恢复，待办已保留");
+					} else removeDraftAttachments(currentIds);
+					inputActions.setDraft(String(body.text ?? ""));
+					await readTodoJson(await fetch(todoUrlPath("/todos/" + encodeURIComponent(id)), { method: "DELETE" }));
+					showToast(TODO_RESTORED_TEXT);
+					await refreshTodoList();
+					closeCommandMenu(false);
+					closeCommandDialog();
+					focusComposerEnd();
+				} catch (error) {
+					showToast("取回失败，待办已保留：" + errorTextOf(error, "未知错误"));
+				} finally {
+					todoBusyRef.current = false;
+				}
+			}, [
+				closeCommandDialog,
+				closeCommandMenu,
+				currentDraft,
+				input,
+				inputActions,
+				refreshTodoList,
+				removeDraftAttachments,
+				sessionId,
+				sessionIdOfSnapshot,
+				showToast,
+				todoConfirmId
+			]);
 			/** 关闭弹窗的脏检查：脏 → 先问（需求 4.5）；不脏 → 直接关。 */
 			const requestCloseDialog = (0, react.useCallback)(() => {
 				if (commandDraftDirty(editingCommandId === null ? null : commandOf(currentCommandStore(), editingCommandId), commandDraft)) {
@@ -1965,6 +2250,7 @@ window.__ModuleLoader__.load({
 						closeCommandMenu(true);
 						return;
 					}
+					if (menuTab !== "preset") return;
 					if (event.key === "ArrowDown") {
 						event.preventDefault();
 						setMenuActive((index) => commandList.length === 0 ? 0 : (index + 1) % commandList.length);
@@ -1986,6 +2272,7 @@ window.__ModuleLoader__.load({
 				return () => document.removeEventListener("keydown", onKeyDown);
 			}, [
 				menuOpen,
+				menuTab,
 				commandList,
 				menuActive,
 				closeCommandMenu,
@@ -1999,7 +2286,9 @@ window.__ModuleLoader__.load({
 					if (target !== null && commandButtonRef.current !== null && commandButtonRef.current.contains(target)) return;
 					closeCommandMenu(false);
 				};
-				const onViewportChange = () => {
+				const onViewportChange = (event) => {
+					const scrolled = event.target;
+					if (scrolled instanceof Node && menuLayerRef.current !== null && menuLayerRef.current.contains(scrolled)) return;
 					closeCommandMenu(false);
 				};
 				document.addEventListener("mousedown", onMouseDown);
@@ -2011,11 +2300,27 @@ window.__ModuleLoader__.load({
 					window.removeEventListener("resize", onViewportChange);
 				};
 			}, [menuOpen, closeCommandMenu]);
+			(0, react.useEffect)(() => {
+				if (!menuOpen || menuTab !== "todo") return;
+				refreshTodoList();
+			}, [
+				menuOpen,
+				menuTab,
+				refreshTodoList
+			]);
+			(0, react.useEffect)(() => {
+				if (!commandDialogOpen || dialogTab !== "todo") return;
+				refreshTodoList();
+			}, [
+				commandDialogOpen,
+				dialogTab,
+				refreshTodoList
+			]);
 			/**
 			* 列表溢出探测（2026-10-04）：滚动条按 `ct-scrollbar-hidden` 是隐藏的，
 			* 所以"还能往下滚"只能靠实测 `scrollHeight > clientHeight` 再用文字提示，
 			* 否则 8 条以上时用户只会看到"少了几条"（用户现场就是这样丢掉第 7 条的）。
-			* 依赖带 commandRevision：增删命令后条数变了要重新判定。
+			* 依赖带 commandRevision：增删命令后条数变了要重新判定；v0.6.0 起也依赖 Tab 与待办条数。
 			*/
 			(0, react.useEffect)(() => {
 				if (!menuOpen) {
@@ -2024,7 +2329,12 @@ window.__ModuleLoader__.load({
 				}
 				const list = menuLayerRef.current?.querySelector(".dsh-qa-menu-list") ?? null;
 				setMenuListOverflow(list !== null && list.scrollHeight > list.clientHeight + 1);
-			}, [menuOpen, commandRevision]);
+			}, [
+				menuOpen,
+				commandRevision,
+				menuTab,
+				todoList.length
+			]);
 			(0, react.useEffect)(() => {
 				if (!commandDialogOpen) return;
 				const onKeyDown = (event) => {
@@ -2265,6 +2575,54 @@ window.__ModuleLoader__.load({
 				className: "dsh-qa-btn dsh-qa-btn-primary",
 				onClick: save
 			}, "保存")))) : null;
+			/**
+			* 待办列表行（菜单与弹窗共用一套语义）：左键 = 取回并消费（不可恢复）。
+			* 覆盖确认内联在该条目位置（不弹第二个窗口）；错误/载入/空态各自一行。
+			*/
+			const renderTodoRows = () => {
+				const rows = [];
+				if (todoError !== null) rows.push((0, react.createElement)("div", {
+					key: "todo-error",
+					className: "dsh-qa-err"
+				}, todoError));
+				if (todoLoading && todoList.length === 0) rows.push((0, react.createElement)("div", {
+					key: "todo-loading",
+					className: "dsh-qa-empty"
+				}, "正在读取待办…"));
+				if (!todoLoading && todoError === null && todoList.length === 0) rows.push((0, react.createElement)("div", {
+					key: "todo-empty",
+					className: "dsh-qa-empty"
+				}, TODO_EMPTY_STATE));
+				for (const todo of todoList) {
+					if (todoConfirmId === todo.id) {
+						rows.push((0, react.createElement)("div", {
+							key: todo.id,
+							className: "dsh-qa-todo-confirm"
+						}, (0, react.createElement)("span", { className: "dsh-qa-meta-text" }, TODO_CONSUME_CONFIRM), (0, react.createElement)("button", {
+							type: "button",
+							className: "dsh-qa-btn",
+							onClick: () => setTodoConfirmId(null)
+						}, "取消"), (0, react.createElement)("button", {
+							type: "button",
+							className: "dsh-qa-btn dsh-qa-btn-danger",
+							onClick: () => {
+								restoreTodo(todo.id);
+							}
+						}, "确定")));
+						continue;
+					}
+					rows.push((0, react.createElement)("button", {
+						key: todo.id,
+						type: "button",
+						className: "dsh-qa-menu-item dsh-qa-todo-item",
+						title: todo.preview === "" ? todo.title : todo.preview,
+						onClick: () => {
+							restoreTodo(todo.id);
+						}
+					}, (0, react.createElement)("span", { className: "dsh-qa-todo-title" }, todo.title), (0, react.createElement)("span", { className: "dsh-qa-todo-meta" }, formatTodoTime(todo.createdAt) + " · " + todoAttachmentCountText(todo.attachments.length))));
+				}
+				return rows;
+			};
 			return (0, react.createElement)("div", {
 				ref: boxRef,
 				style: {
@@ -2286,7 +2644,34 @@ window.__ModuleLoader__.load({
 				role: "menu",
 				"aria-label": COMMAND_LABEL,
 				style: layerStyleOf(menuLine, 320, menuPanelMaxHeightOf(window.innerHeight))
-			}, (0, react.createElement)("div", { className: "dsh-qa-menu-head" }, (0, react.createElement)("span", { className: "dsh-qa-head-title" }, COMMAND_LABEL), (0, react.createElement)("span", { className: "dsh-qa-head-count" }, String(commandList.length) + " 条")), (0, react.createElement)("div", { className: "dsh-qa-menu-list" }, commandList.map((command, index) => (0, react.createElement)("button", {
+			}, (0, react.createElement)("div", { className: "dsh-qa-menu-head dsh-qa-tab-head" }, (0, react.createElement)("div", {
+				className: "dsh-qa-tabs",
+				role: "tablist"
+			}, (0, react.createElement)("button", {
+				type: "button",
+				role: "tab",
+				className: "dsh-qa-tab" + (menuTab === "preset" ? " on" : ""),
+				"aria-selected": menuTab === "preset" ? "true" : "false",
+				onClick: () => {
+					setTodoConfirmId(null);
+					setMenuTab("preset");
+				}
+			}, TODO_TAB_PRESET), (0, react.createElement)("button", {
+				type: "button",
+				role: "tab",
+				className: "dsh-qa-tab" + (menuTab === "todo" ? " on" : ""),
+				"aria-selected": menuTab === "todo" ? "true" : "false",
+				onClick: () => {
+					setTodoConfirmId(null);
+					setMenuTab("todo");
+				}
+			}, TODO_TAB_TODO)), (0, react.createElement)("button", {
+				type: "button",
+				className: "dsh-qa-btn dsh-qa-add-todo",
+				onClick: () => {
+					saveTodoFromComposer();
+				}
+			}, TODO_ADD_LABEL)), (0, react.createElement)("div", { className: "dsh-qa-menu-list" + (menuTab === "todo" ? " dsh-qa-todo-list" : "") }, menuTab === "preset" ? commandList.map((command, index) => (0, react.createElement)("button", {
 				key: command.id,
 				type: "button",
 				role: "menuitem",
@@ -2295,10 +2680,10 @@ window.__ModuleLoader__.load({
 				className: "dsh-qa-menu-item" + (index === menuActive ? " on" : ""),
 				onMouseEnter: () => setMenuActive(index),
 				onClick: () => selectCommand(command)
-			}, command.title))), (0, react.createElement)("div", { className: "dsh-qa-menu-foot" }, (0, react.createElement)("span", { className: "dsh-qa-meta-text" }, "左键插入正文 · 右键录入/编辑"), menuListOverflow ? (0, react.createElement)("span", { className: "dsh-qa-menu-more" }, COMMAND_MENU_OVERFLOW_HINT) : null, (0, react.createElement)("button", {
+			}, command.title)) : renderTodoRows()), (0, react.createElement)("div", { className: "dsh-qa-menu-foot" }, (0, react.createElement)("span", { className: "dsh-qa-meta-text" }, menuTab === "preset" ? "左键插入正文 · 右键录入/编辑" : TODO_LIST_HINT), menuListOverflow ? (0, react.createElement)("span", { className: "dsh-qa-menu-more" }, COMMAND_MENU_OVERFLOW_HINT) : null, (0, react.createElement)("button", {
 				type: "button",
 				className: "dsh-qa-btn",
-				onClick: openCommandDialog
+				onClick: () => openCommandDialog(menuTab)
 			}, "管理"))) : null, commandDialogOpen ? (0, react.createElement)("div", {
 				key: "command-mask",
 				className: "dsh-qa-mask",
@@ -2311,7 +2696,34 @@ window.__ModuleLoader__.load({
 				"aria-modal": "true",
 				"aria-label": COMMAND_LABEL,
 				style: layerStyleOf(dialogPlacement, 380, DIALOG_MAX_HEIGHT)
-			}, (0, react.createElement)("div", { className: "dsh-qa-head" }, (0, react.createElement)("span", { className: "dsh-qa-head-title" }, COMMAND_LABEL), (0, react.createElement)("span", { className: "dsh-qa-head-count" }, String(commandList.length) + " 条")), (0, react.createElement)("div", { className: "dsh-qa-body" }, commandList.length === 0 ? (0, react.createElement)("div", { className: "dsh-qa-empty" }, "还没有预存命令：填好下面的标题与正文，点「新增」") : (0, react.createElement)("div", { className: "dsh-qa-cmd-list" }, commandList.map((command) => {
+			}, (0, react.createElement)("div", { className: "dsh-qa-head dsh-qa-tab-head" }, (0, react.createElement)("div", {
+				className: "dsh-qa-tabs",
+				role: "tablist"
+			}, (0, react.createElement)("button", {
+				type: "button",
+				role: "tab",
+				className: "dsh-qa-tab" + (dialogTab === "preset" ? " on" : ""),
+				"aria-selected": dialogTab === "preset" ? "true" : "false",
+				onClick: () => {
+					setTodoConfirmId(null);
+					setDialogTab("preset");
+				}
+			}, TODO_TAB_PRESET), (0, react.createElement)("button", {
+				type: "button",
+				role: "tab",
+				className: "dsh-qa-tab" + (dialogTab === "todo" ? " on" : ""),
+				"aria-selected": dialogTab === "todo" ? "true" : "false",
+				onClick: () => {
+					setTodoConfirmId(null);
+					setDialogTab("todo");
+				}
+			}, TODO_TAB_TODO)), (0, react.createElement)("button", {
+				type: "button",
+				className: "dsh-qa-btn dsh-qa-add-todo",
+				onClick: () => {
+					saveTodoFromComposer();
+				}
+			}, TODO_ADD_LABEL)), dialogTab === "preset" ? (0, react.createElement)("div", { className: "dsh-qa-body" }, commandList.length === 0 ? (0, react.createElement)("div", { className: "dsh-qa-empty" }, "还没有预存命令：填好下面的标题与正文，点「新增」") : (0, react.createElement)("div", { className: "dsh-qa-cmd-list" }, commandList.map((command) => {
 				const armed = isDeleteConfirmActive(deleteConfirm, command.id, Date.now());
 				return (0, react.createElement)("div", {
 					key: command.id,
@@ -2351,7 +2763,7 @@ window.__ModuleLoader__.load({
 				type: "button",
 				className: "dsh-qa-btn dsh-qa-btn-danger",
 				onClick: confirmDiscard
-			}, "放弃")) : null), (0, react.createElement)("div", { className: "dsh-qa-footer" }, (0, react.createElement)("span", { className: "dsh-qa-meta-text" }, editingCommandId === null ? "新增指令" : "正在编辑"), (0, react.createElement)("div", { className: "dsh-qa-actions" }, editingCommandId === null ? null : (0, react.createElement)("button", {
+			}, "放弃")) : null) : (0, react.createElement)("div", { className: "dsh-qa-body" }, renderTodoRows()), dialogTab === "preset" ? (0, react.createElement)("div", { className: "dsh-qa-footer" }, (0, react.createElement)("span", { className: "dsh-qa-meta-text" }, editingCommandId === null ? "新增指令" : "正在编辑"), (0, react.createElement)("div", { className: "dsh-qa-actions" }, editingCommandId === null ? null : (0, react.createElement)("button", {
 				type: "button",
 				className: "dsh-qa-btn",
 				onClick: requestCancelEdit
@@ -2360,6 +2772,10 @@ window.__ModuleLoader__.load({
 				className: "dsh-qa-btn dsh-qa-btn-primary",
 				onClick: saveCommandDraft
 			}, editingCommandId === null ? "新增" : "保存修改"), (0, react.createElement)("button", {
+				type: "button",
+				className: "dsh-qa-btn",
+				onClick: requestCloseDialog
+			}, "关闭"))) : (0, react.createElement)("div", { className: "dsh-qa-footer" }, (0, react.createElement)("span", { className: "dsh-qa-meta-text" }, TODO_LIST_HINT), (0, react.createElement)("div", { className: "dsh-qa-actions" }, (0, react.createElement)("button", {
 				type: "button",
 				className: "dsh-qa-btn",
 				onClick: requestCloseDialog

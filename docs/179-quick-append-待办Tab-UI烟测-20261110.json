@@ -1,0 +1,49 @@
+{
+  "at": "2026-11-09T22:33:42.166Z",
+  "base": "http://127.0.0.1:3090/",
+  "checks": [
+    {
+      "name": "U1 菜单头部 = 预存/待办 Tab + 最右「增加待办」（原 N 条已下线）",
+      "ok": true,
+      "detail": {
+        "tabs": [
+          "预存",
+          "待办"
+        ],
+        "add": "增加待办",
+        "hasCount": false,
+        "items": 1
+      }
+    },
+    {
+      "name": "U2 切到「待办」Tab 有渲染（预重启阶段显示接口不可用提示属预期）",
+      "ok": true,
+      "detail": "待办列表读取失败：method not allowed"
+    },
+    {
+      "name": "U3 弹窗头部 = 预存/待办 Tab + 「增加待办」；预存 Tab 表单与新增按钮仍在",
+      "ok": true,
+      "detail": {
+        "tabs": [
+          "预存",
+          "待办"
+        ],
+        "add": "增加待办",
+        "hasForm": true,
+        "hasSave": true
+      }
+    }
+  ],
+  "errors": [
+    "console: Failed to load resource: the server responded with a status of 405 (Method Not Allowed)"
+  ],
+  "pending": [],
+  "menuShot": "docs/179-quick-append-待办Tab-菜单-20261110.png",
+  "todoTabText": "待办列表读取失败：method not allowed",
+  "dialogShot": "docs/179-quick-append-待办Tab-弹窗-20261110.png",
+  "summary": {
+    "total": 3,
+    "pass": 3,
+    "fail": 0
+  }
+}
