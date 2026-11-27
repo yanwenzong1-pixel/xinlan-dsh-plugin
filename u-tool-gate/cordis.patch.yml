@@ -1,0 +1,4 @@
+# dsh bundle patch: inserts this plugin into a profile's layer stack.
+- insert:
+    - id: u-tool-gate
+      name: '@dsh-external/u-tool-gate'

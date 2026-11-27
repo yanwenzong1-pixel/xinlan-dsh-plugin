@@ -1,0 +1,21 @@
+{
+  "name": "@dsh-external/u-tool-gate",
+  "version": "0.1.0",
+  "description": "U 会话工具级门禁：在 tools/pre-execute 拦截 U 的写工具，只读放行、write 仅限 outbox/to-A-* 与 outbox/to-ISO-*，其余 deny 并写审计（可 enabled:false 回滚）。",
+  "private": true,
+  "type": "module",
+  "main": "./lib/index.js",
+  "files": [
+    "lib",
+    "cordis.patch.yml"
+  ],
+  "license": "BSD-3-Clause",
+  "peerDependencies": {
+    "cordis": ">=4.0.0-rc <5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
