@@ -29,6 +29,12 @@ scratch/
 # 日志与运行产物
 *.log
 
+# 插件本地运行产物与手工备份（不入库）
+dsh-relay-watch/log/
+*.bak
+*.bak2
+*.bak-*
+
 # 凭据与本机配置（绝不入库）
 .env
 .env.*
