@@ -35,7 +35,7 @@
  *   「包完整 → 离线自检 → 改清单 → --dump-config 干跑 → 冲突预检 → 重启」六步走。
  */
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { createHash } from 'node:crypto'
 
 export const name = 'dsh-relay-watch'
@@ -92,6 +92,127 @@ export function failRetryDelayOf (retryNo, backoffMs) {
   if (i >= backoffMs.length) return null
   const ms = Number(backoffMs[i])
   return Number.isFinite(ms) && ms >= 0 ? ms : null
+}
+
+/**
+ * P1 快车道：只从派单正文里读显式槽位字段，不从正文猜。
+ * 兼容 `执行槽位：B`（中英文冒号）与 `target: B`；只认 B/F/I/V。
+ */
+export function parseAutoDispatchSlot (text) {
+  const src = String(text === undefined || text === null ? '' : text)
+  const zh = /(?:执行槽位|执行槽)\s*[：:]\s*([BFIV])(?![A-Za-z0-9_])/u.exec(src)
+  if (zh !== null) return { slot: zh[1].toUpperCase(), field: '执行槽位' }
+  const en = /(?:^|[\r\n])[\s>*_`-]*target\s*[*_`]*\s*[：:]\s*([BFIV])(?![A-Za-z0-9_])/iu.exec(src)
+  if (en !== null) return { slot: en[1].toUpperCase(), field: 'target' }
+  return null
+}
+
+/** P5：`to-A-<taskId>.md` 的 taskId（不含扩展名）；非该形状返回 null。 */
+export function autoDispatchTaskIdOf (fileName) {
+  const m = /^to-A-(.+)\.md$/u.exec(String(fileName === undefined || fileName === null ? '' : fileName))
+  return m === null ? null : m[1]
+}
+
+/** P5：`-ad1` / `-r2` 视为新任务，并记录父任务；`-r1` 是普通首件。 */
+export function dispatchParentOf (taskId) {
+  const m = /(-(?:ad\d+|r[2-9]\d*))$/u.exec(String(taskId === undefined || taskId === null ? '' : taskId))
+  return m === null ? null : String(taskId).slice(0, m.index)
+}
+
+/**
+ * P1-1：解析 outbox/inbox 文件头部的**显式**附件块。只认这种格式，**不从正文猜路径**：
+ *
+ * <!-- relay-attachments
+ * C:\abs\path\a.png
+ * C:\abs\path\b.html | 展示名.html
+ * -->
+ *
+ * 每行一个附件：`<绝对路径>` 或 `<绝对路径> | <展示名>`；`#` 开头的行忽略。
+ * 返回剥离附件块后的正文 + 附件清单（顺序即发送顺序）。
+ */
+export function parseAttachmentBlock (text) {
+  const src = String(text === undefined || text === null ? '' : text)
+  const m = /^<!--\s*relay-attachments?\s*?\r?\n([\s\S]*?)\r?\n-->\s*\r?\n?/.exec(src)
+  if (m === null) return { text: src, attachments: [] }
+  const attachments = []
+  for (const rawLine of m[1].split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line === '' || line.startsWith('#')) continue
+    const pipe = line.indexOf('|')
+    const p = (pipe >= 0 ? line.slice(0, pipe) : line).trim()
+    const nm = pipe >= 0 ? line.slice(pipe + 1).trim() : ''
+    if (p === '') continue
+    attachments.push(nm === '' ? { path: p } : { path: p, name: nm })
+  }
+  return { text: src.slice(m[0].length), attachments }
+}
+
+/** 展示名只保留叶子名，去掉路径与路径穿越；调用方不得把路径当名字用。 */
+export function sanitizeAttachmentName (name, fallback) {
+  const raw = String(name === undefined || name === null || name === '' ? fallback : name)
+  const leaf = basename(String(raw).replace(/[\\/]+$/, ''))
+  const cleaned = leaf.replace(/[\u0000-\u001f<>:"|?*]/g, '_').trim()
+  return cleaned === '' ? 'attachment' : cleaned
+}
+
+/** 附件清单的稳定指纹片段（进 G2 去重键；不含字节，重试时不变）。 */
+export function attachmentsFingerprint (attachments) {
+  if (!Array.isArray(attachments) || attachments.length === 0) return ''
+  return attachments
+    .map((a) => String(a && a.path) + '\u0001' + String((a && a.name) || ''))
+    .join('\u0002')
+}
+
+/**
+ * `iso-mention-r1`：从 to-ISO 正文中提取 Windows 绝对路径（C:\...）。
+ * 只认盘符开头的绝对路径；不猜相对路径。最多取前 2 条（短话不铺长）。
+ */
+export function isoAbsolutePathsOf (text) {
+  const src = String(text === undefined || text === null ? '' : text)
+  const out = []
+  const seen = new Set()
+  const push = (raw) => {
+    const p = String(raw || '').trim().replace(/^["']|["']$/g, '').replace(/[，。；;,]+$/u, '').trim()
+    if (!/^[A-Za-z]:\\/u.test(p)) return
+    if (seen.has(p)) return
+    seen.add(p)
+    out.push(p)
+  }
+  for (const line of src.split(/\r?\n/)) {
+    for (const seg of line.split(/\s*@\s*/)) {
+      const m = /^([A-Za-z]:\\[^|\r\n]+?)(?:\s*\||$)/u.exec(seg.trim())
+      if (m !== null) push(m[1])
+    }
+  }
+  return out.slice(0, 2)
+}
+
+/**
+ * `iso-mention-r1`：to-ISO 只发一句短话（1 个 text block，无 file block）。
+ * 有路径 ⇒ `已生成：@路径1 @路径2`；无路径 ⇒ 正文第一句（≤80 字）；仍空 ⇒ 纯文本降级。
+ */
+export function isoMentionTextOf (text) {
+  const paths = isoAbsolutePathsOf(text)
+  if (paths.length > 0) return '已生成：' + paths.map((p) => '@' + p).join(' ')
+  const parsed = parseAttachmentBlock(text)
+  const first = String(parsed.text || text || '')
+    .replace(/\r/g, '')
+    .split(/[\n。！？!?]/u)[0]
+    .trim()
+    .replace(/\d{6,}/gu, '…')
+  if (first === '') return '已生成：文件已投递'
+  return first.length > 80 ? first.slice(0, 80) : first
+}
+
+/** 测试/审计：ISO 消息结构断言（只允许 1 个 text block；file block 必须为 0）。 */
+export function assertIsoMentionShapeOf (content) {
+  const blocks = Array.isArray(content) ? content : []
+  const text = blocks.filter((b) => b && b.type === 'text')
+  const files = blocks.filter((b) => b && b.type === 'file')
+  if (blocks.length !== 1 || text.length !== 1 || files.length !== 0) {
+    throw new Error('E_ISO_NOT_TEXT_ONLY: blocks=' + String(blocks.length) + ' text=' + String(text.length) + ' file=' + String(files.length))
+  }
+  return text[0].text
 }
 
 /** Resolve the preset id the framework actually composed for one Agent. */
@@ -177,6 +298,7 @@ export function apply(ctx, config = {}) {
   }
   const LOG = join(BASE, 'relay.log')
   const MAP = join(BASE, 'session-map.json')
+  const LEDGER = join(DIR.state, 'dispatch-ledger.json')
   const state = {
     startedAt: new Date().toISOString(),
     plugin: name + '@0.6.1',
@@ -217,6 +339,9 @@ export function apply(ctx, config = {}) {
     renamedDuplicates: 0,
     failRetries: 0,
     failAlerts: 0,
+    autoDispatched: 0,
+    autoDeduped: 0,
+    autoDispatchErrors: 0,
   }
   const step = (s) => {
     try {
@@ -302,21 +427,137 @@ export function apply(ctx, config = {}) {
       return true
     } catch (e) { state.lastError = 'park ' + fileName + ' :: ' + (e && e.message); return false }
   }
-  const deliver = (targetId, text, messageId) => {
+  /** P5：dispatch-ledger 读写；status 只允许 pending / dispatched / skipped 三态。 */
+  const readLedger = () => {
+    try {
+      const raw = readIfExists(LEDGER)
+      const j = raw === undefined ? {} : JSON.parse(raw)
+      return j && typeof j === 'object' && j.entries && typeof j.entries === 'object' ? j : { version: 1, entries: {} }
+    } catch (e) {
+      state.lastError = 'ledger-read :: ' + (e && e.message)
+      return { version: 1, entries: {} }
+    }
+  }
+  const writeLedger = (ledger) => {
+    try {
+      ledger.updatedAt = new Date().toISOString()
+      writeFileSync(LEDGER, JSON.stringify(ledger, null, 2) + '\n', 'utf8')
+      return true
+    } catch (e) {
+      state.autoDispatchErrors += 1
+      state.lastError = 'ledger-write :: ' + (e && e.message)
+      logLine('AUTO-DISPATCH-LEDGER-FAIL :: ' + ((e && e.message) || String(e)))
+      return false
+    }
+  }
+  const ledgerEntryOf = (taskId) => readLedger().entries[taskId]
+  const ledgerClaim = (taskId, meta) => {
+    const ledger = readLedger()
+    const prev = ledger.entries[taskId]
+    if (prev && (prev.status === 'pending' || prev.status === 'dispatched' || prev.status === 'skipped')) {
+      return { ok: false, previous: prev }
+    }
+    ledger.entries[taskId] = { ...meta, taskId, status: 'pending', at: new Date().toISOString() }
+    return writeLedger(ledger) ? { ok: true } : { ok: false, error: 'ledger-write' }
+  }
+  const ledgerFinish = (taskId, status, meta) => {
+    const ledger = readLedger()
+    const prev = ledger.entries[taskId] || {}
+    ledger.entries[taskId] = { ...prev, ...meta, taskId, status, at: new Date().toISOString() }
+    return writeLedger(ledger)
+  }
+  const ledgerRelease = (taskId) => {
+    const ledger = readLedger()
+    if (ledger.entries[taskId] && ledger.entries[taskId].status === 'pending') {
+      delete ledger.entries[taskId]
+      return writeLedger(ledger)
+    }
+    return true
+  }
+  const writeAutoDispatchedMarker = (taskId, payload) => {
+    try {
+      writeFileSync(join(DIR.state, 'outbox-' + taskId + '.auto-dispatched.json'), JSON.stringify(payload, null, 2) + '\n', 'utf8')
+      return true
+    } catch (e) {
+      state.autoDispatchErrors += 1
+      state.lastError = 'auto-marker :: ' + (e && e.message)
+      logLine('AUTO-DISPATCH-MARKER-FAIL ' + taskId + ' :: ' + ((e && e.message) || String(e)))
+      return false
+    }
+  }
+  /**
+   * P1-1：附件异步落库缓存。tick 本身保持**同步**（G2 测试与既有状态机依赖同步收据/park），
+   * 带附件的件先在缓存里起一次异步保存，保存完成后的下一个 tick 用 `file` block 投递；
+   * 保存失败 ⇒ 降级为文本（不丢件）。
+   */
+  const attachCache = new Map()
+  const ensureAttachments = (attachments) => {
+    const key = attachmentsFingerprint(attachments)
+    const hit = attachCache.get(key)
+    if (hit !== undefined) return hit
+    const entry = { ready: false, blocks: [], degraded: [] }
+    attachCache.set(key, entry)
+    let store
+    try { store = ctx.get('attachments') } catch (e) { store = undefined }
+    if (store === undefined || store === null || typeof store.saveFile !== 'function') {
+      entry.degraded = attachments.map((a) => String(a && a.path) + ' :: no-attachment-store')
+      entry.ready = true
+      state.attachmentDegraded = (state.attachmentDegraded || 0) + entry.degraded.length
+      logLine('ATTACH-DEGRADED ' + entry.degraded.length + ' :: no-attachment-store')
+      return entry
+    }
+    void (async () => {
+      for (const a of attachments) {
+        const p = String((a && a.path) || '')
+        try {
+          if (p === '') throw new Error('empty-path')
+          const bytes = readFileSync(p)
+          const name = sanitizeAttachmentName(a && a.name, basename(p))
+          const ref = await store.saveFile({ data: new Uint8Array(bytes), name })
+          entry.blocks.push({ type: 'file', attachment: ref })
+        } catch (e) {
+          entry.degraded.push(p + ' :: ' + ((e && e.message) || String(e)))
+        }
+      }
+      if (entry.degraded.length > 0) {
+        state.attachmentDegraded = (state.attachmentDegraded || 0) + entry.degraded.length
+        logLine('ATTACH-DEGRADED ' + entry.degraded.length + ' :: ' + entry.degraded.join(' ; '))
+      }
+      if (entry.blocks.length > 0) {
+        state.attachmentsSent = (state.attachmentsSent || 0) + entry.blocks.length
+        logLine('ATTACH ' + entry.blocks.length + ' saved')
+      }
+      entry.ready = true
+    })().catch((e) => {
+      entry.degraded = attachments.map((a) => String(a && a.path) + ' :: ' + ((e && e.message) || String(e)))
+      entry.ready = true
+      logLine('ATTACH-ERROR :: ' + ((e && e.message) || String(e)))
+    })
+    return entry
+  }
+  const deliver = (targetId, text, messageId, preSaved) => {
     const agent = ctx.agents.get(targetId)
     if (agent === undefined) return { ok: false, reason: 'no-live-agent' }
     if (typeof agent.followup !== 'function') return { ok: false, reason: 'no-followup-api' }
+    let body = text
+    let extra = []
+    if (preSaved !== undefined && preSaved !== null) {
+      extra = Array.isArray(preSaved.blocks) ? preSaved.blocks : []
+      const degraded = Array.isArray(preSaved.degraded) ? preSaved.degraded : []
+      if (degraded.length > 0) body = text + '\n\n[relay] 附件未上传（降级为文本）：\n- ' + degraded.join('\n- ')
+    }
     try {
       agent.followup({
         // G2：稳定去重键（同一文件+目标+内容每次投递一致）；无 key 的旧调用仍可用。
         id: messageId || ('relay-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)),
         role: 'user',
-        content: [{ type: 'text', text: text }],
+        content: [{ type: 'text', text: body }, ...extra],
         source: { kind: 'user' },
       })
-      return { ok: true }
+      return { ok: true, attachments: extra.length }
     } catch (e) { return { ok: false, reason: 'followup-threw: ' + (e && e.message) } }
   }
+
   /** 收据的类别（SENT / FAIL / INBOX / 其他），用于启动恢复时只 park 真正已投出的件。 */
   const receiptKind = (key) => {
     const t = readIfExists(join(DIR.state, key + '.done'))
@@ -752,6 +993,12 @@ export function apply(ctx, config = {}) {
       if (done.has('outbox-' + fname) || done.has(fname)) {
         // P2-1：收据已写、park 未完成（运行中同名件/上次崩溃残留）⇒ 补 park，不重投。
         const kind = receiptKind('outbox-' + fname) || receiptKind(fname)
+        const dupTaskId = autoDispatchTaskIdOf(fname)
+        if (dupTaskId !== null) {
+          state.autoDeduped += 1
+          logLine('DEDUPE ' + fname + ' taskId=' + dupTaskId + ' status=receipt')
+          step('dedupe ' + fname + ' taskId=' + dupTaskId)
+        }
         if (kind === 'SENT' && parkFile(DIR.outbox, fname, DIR.sent)) {
           state.recoveredParked += 1
           logLine('RECOVER-PARK outbox/' + fname + ' (receipt SENT, no re-deliver)')
@@ -762,18 +1009,93 @@ export function apply(ctx, config = {}) {
       if (m === null) continue
       const body = readIfExists(join(DIR.outbox, fname))
       if (!body) continue
-      const targetId = slots[m[1]]
-      const mid = targetId ? stableMessageIdOf('outbox', fname, targetId, body) : null
-      const r = targetId ? deliver(targetId, body, mid) : { ok: false, reason: 'no-session-for-slot ' + m[1] }
+      // iso-mention-r1：**只改 to-ISO 分支** —— 正文路径变一句 @ 文字链，1 个 text block、0 附件、0 attachments 注释块。
+      // 其它槽位仍走 P1-1 附件卡片路径，行为不变。
+      const isIso = m[1].toUpperCase() === 'ISO'
+      const parsed = parseAttachmentBlock(body)
+      const text = isIso ? isoMentionTextOf(body) : parsed.text
+      const attachments = isIso ? [] : parsed.attachments
+      let preSaved
+      if (!isIso && attachments.length > 0) {
+        preSaved = ensureAttachments(attachments)
+        if (!preSaved.ready) { state.attachWaiting = (state.attachWaiting || 0) + 1; continue }
+      }
+      const targetIdDefault = slots[m[1]]
+      const autoTaskId = m[1] === 'A' ? autoDispatchTaskIdOf(fname) : null
+      const autoSlotInfo = autoTaskId === null ? null : parseAutoDispatchSlot(body)
+      const autoTargetId = autoSlotInfo === null ? undefined : slots[autoSlotInfo.slot]
+      const autoParent = autoTaskId === null ? null : dispatchParentOf(autoTaskId)
+      let targetSlot = m[1]
+      let targetId = targetIdDefault
+      let autoMeta = null
+      if (autoTaskId !== null && autoSlotInfo !== null) {
+        const prev = ledgerEntryOf(autoTaskId)
+        if (prev && (prev.status === 'pending' || prev.status === 'dispatched' || prev.status === 'skipped')) {
+          state.autoDeduped += 1
+          state.skipped += 1
+          logLine('DEDUPE ' + fname + ' taskId=' + autoTaskId + ' status=' + String(prev.status))
+          step('dedupe ' + fname + ' taskId=' + autoTaskId)
+          writeReceipt('outbox-' + fname, 'SKIP duplicate taskId=' + autoTaskId + ' status=' + String(prev.status) + '\n')
+          parkFile(DIR.outbox, fname, DIR.sent)
+          continue
+        }
+        if (autoTargetId !== undefined) {
+          const claim = ledgerClaim(autoTaskId, {
+            parent: autoParent,
+            sourceFile: fname,
+            slot: autoSlotInfo.slot,
+            field: autoSlotInfo.field,
+            targetId: autoTargetId,
+          })
+          if (!claim.ok) {
+            state.autoDeduped += 1
+            state.skipped += 1
+            logLine('DEDUPE ' + fname + ' taskId=' + autoTaskId + ' status=' + String((claim.previous && claim.previous.status) || 'claim-failed'))
+            step('dedupe ' + fname + ' taskId=' + autoTaskId)
+            writeReceipt('outbox-' + fname, 'SKIP duplicate taskId=' + autoTaskId + '\n')
+            parkFile(DIR.outbox, fname, DIR.sent)
+            continue
+          }
+          targetSlot = autoSlotInfo.slot
+          targetId = autoTargetId
+          autoMeta = { taskId: autoTaskId, parent: autoParent, slot: autoSlotInfo.slot, field: autoSlotInfo.field, sourceFile: fname }
+        } else {
+          // 有显式槽位字段但 session-map 里没有该槽位：保留旧行为投 A，不丢件。
+          logLine('AUTO-DISPATCH-FALLBACK ' + fname + ' taskId=' + autoTaskId + ' slot=' + autoSlotInfo.slot + ' (no slot mapping)')
+          state.autoDispatchErrors += 1
+        }
+      }
+      const mid = targetId
+        ? stableMessageIdOf('outbox', fname, targetId, text + '\u0003' + attachmentsFingerprint(attachments))
+        : null
+      const r = targetId ? deliver(targetId, text, mid, preSaved) : { ok: false, reason: 'no-session-for-slot ' + targetSlot }
       if (r.ok) {
         state.sent += 1
-        writeReceipt('outbox-' + fname, 'SENT -> ' + m[1] + ' sha256=' + fileSha(join(DIR.outbox, fname)) + '\n')
+        writeReceipt('outbox-' + fname, 'SENT -> ' + targetSlot + ' sha256=' + fileSha(join(DIR.outbox, fname))
+          + (isIso ? ' attachments=0' : (attachments.length > 0 ? ' attachments=' + attachments.length : '')) + '\n')
         clearRetryMeta(fname)
         retries.delete(fname)
         parkFile(DIR.outbox, fname, DIR.sent)
-        logLine('SENT ' + fname + ' -> ' + m[1] + ' (' + targetId + ') msgId=' + String(mid))
-        step('sent ' + fname + ' -> ' + m[1])
+        logLine('SENT ' + fname + ' -> ' + targetSlot + ' (' + targetId + ') msgId=' + String(mid)
+          + (isIso ? ' attach=0' : (attachments.length > 0 ? ' attach=' + attachments.length : '')))
+        step('sent ' + fname + ' -> ' + targetSlot + (isIso ? ' attach=0' : (attachments.length > 0 ? ' attach=' + attachments.length : '')))
+        if (autoMeta !== null) {
+          const payload = {
+            schema: 'relay-auto-dispatched/v1',
+            ...autoMeta,
+            targetId,
+            status: 'dispatched',
+            dispatchedAt: new Date().toISOString(),
+            messageId: mid,
+          }
+          state.autoDispatched += 1
+          writeAutoDispatchedMarker(autoMeta.taskId, payload)
+          ledgerFinish(autoMeta.taskId, 'dispatched', { targetId, status: 'dispatched', dispatchedAt: payload.dispatchedAt })
+          logLine('AUTO-DISPATCH ' + fname + ' taskId=' + autoMeta.taskId + ' A->' + autoMeta.slot + ' target=' + targetId + ' parent=' + String(autoMeta.parent || '-'))
+          step('auto-dispatch ' + fname + ' -> ' + autoMeta.slot)
+        }
       } else {
+        if (autoMeta !== null) ledgerRelease(autoMeta.taskId)
         state.retries += 1
         retries.set(fname, (retries.get(fname) || 0) + 1)
         logLine('RETRY(' + retries.get(fname) + ') ' + fname + ' :: ' + r.reason)
@@ -835,16 +1157,25 @@ export function apply(ctx, config = {}) {
       const body = readIfExists(join(DIR.inbox, fname))
       if (!body) continue
       if (!selfId) { logLine('INBOX-NO-SELF ' + fname); continue }
-      const text = '[relay] 收到回函文件 ' + fname + '\n\n' + body
-      const mid = stableMessageIdOf('inbox', fname, selfId, text)
-      const r = deliver(selfId, text, mid)
+      // P1-1：回函件同样支持显式附件块（证据 PNG/HTML）；未就绪则留到下一 tick。
+      const parsed = parseAttachmentBlock(body)
+      const text = '[relay] 收到回函文件 ' + fname + '\n\n' + parsed.text
+      let preSaved
+      if (parsed.attachments.length > 0) {
+        preSaved = ensureAttachments(parsed.attachments)
+        if (!preSaved.ready) { state.attachWaiting = (state.attachWaiting || 0) + 1; continue }
+      }
+      const mid = stableMessageIdOf('inbox', fname, selfId, text + '\u0003' + attachmentsFingerprint(parsed.attachments))
+      const r = deliver(selfId, text, mid, preSaved)
       if (r.ok) {
         state.inbox += 1
-        writeReceipt(key, 'INBOX -> ' + cfg.self + ' sha256=' + fileSha(join(DIR.inbox, fname)) + '\n')
+        writeReceipt(key, 'INBOX -> ' + cfg.self + ' sha256=' + fileSha(join(DIR.inbox, fname))
+          + (parsed.attachments.length > 0 ? ' attachments=' + parsed.attachments.length : '') + '\n')
         clearRetryMeta(fname)
         retries.delete(key)
         parkFile(DIR.inbox, fname, DIR.sent)
-        logLine('INBOX ' + fname + ' -> ' + cfg.self + ' msgId=' + String(mid))
+        logLine('INBOX ' + fname + ' -> ' + cfg.self + ' msgId=' + String(mid)
+          + (parsed.attachments.length > 0 ? ' attach=' + parsed.attachments.length : ''))
         step('inbox ' + fname)
       } else {
         retries.set(key, (retries.get(key) || 0) + 1)
