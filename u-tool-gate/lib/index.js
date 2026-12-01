@@ -9,6 +9,8 @@
  *    restart_notice / ask_user_question / present / todo_write，以及前缀
  *    analysis_* / web_* / session_* 一律放行；
  *  · `write` 只允许目标在 `<base>/outbox/` 下且文件名以 `to-A-` 或 `to-ISO-` 开头；
+ *  · 用户 2026-12-01 11:31 批准（按方案实施）＋ U 11:33 口径澄清件 to-A-u-u-write-r1-clarify-20261201.md：U 可直接维护清单文件
+ *    `<repo>/local/todo-list-simple.md`（仅 write/edit 放行；路径由 sessionMapPath 推导，不写死绝对路径）；
  *  · 其它写工具（edit / pwsh / terminal_* / plugin_manager / subagent / workflow / ptc_task …）
  *    一律 `deny`，模型可见原因 `U_TOOL_GATE_DENIED`。
  *  · 非 U 会话一律放行（不影响 A/B/F/V 等）。
@@ -62,11 +64,30 @@ function isUnder (target, dir) {
   } catch (e) { return false }
 }
 
+/** 用户 2026-12-01 11:31 批准（按方案实施）＋ U 11:33 口径澄清件 to-A-u-u-write-r1-clarify-20261201.md：U 可直接维护的清单文件（唯一放行文件）。
+ *  由 sessionMapPath 推导：<repo>/local/protocol/session-map.json → <repo>/local/todo-list-simple.md；
+ *  sessionMapPath 缺失/非法时返回空串 ⇒ 不放行（fail-closed），不写死绝对路径。 */
+function uWriteListFileOf (cfg) {
+  try {
+    const smp = cfg !== null && cfg !== undefined && typeof cfg.sessionMapPath === 'string' ? cfg.sessionMapPath : ''
+    if (smp === '') return ''
+    return join(dirname(dirname(resolve(smp))), 'todo-list-simple.md')
+  } catch (e) { return '' }
+}
+
 /** 纯判定：返回 {kind:'allow'} 或 {kind:'deny', reason}。导出供免主机测试。 */
 export function decide (cfg, toolName, args) {
   const tool = String(toolName || '')
   if (READONLY.has(tool)) return { kind: 'allow' }
   if (READONLY_PREFIXES.some((p) => tool.startsWith(p))) return { kind: 'allow' }
+  // 用户 2026-12-01 11:31 批准（按方案实施）＋ U 11:33 口径澄清件 to-A-u-u-write-r1-clarify-20261201.md：唯一放行文件 = 清单（其余路径保持 deny）
+  if (tool === 'write' || tool === 'edit') {
+    const listFile = uWriteListFileOf(cfg)
+    const target = writeTargetOf(args)
+    if (listFile !== '' && isAbsolute(target) && resolve(target).toLowerCase() === listFile.toLowerCase()) {
+      return { kind: 'allow' }
+    }
+  }
   if (tool === 'write') {
     const target = writeTargetOf(args)
     if (target === '') return { kind: 'deny', reason: 'U_TOOL_GATE_DENIED: write 缺少目标路径' }
@@ -126,7 +147,7 @@ export function apply (ctx, config = {}) {
           tool: exec.name,
           decision: d.kind,
           reason: d.kind === 'deny' ? d.reason : '',
-          target: exec.name === 'write' ? writeTargetOf(exec.arguments) : '',
+          target: (exec.name === 'write' || exec.name === 'edit') ? writeTargetOf(exec.arguments) : '',
         })
         if (d.kind === 'deny') {
           state.denied += 1

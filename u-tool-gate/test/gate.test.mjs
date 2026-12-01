@@ -37,9 +37,13 @@ const auditPath = join(base, 'state', 'u-tool-gate.jsonl')
 const cfg = { enabled: true, uSessionId: '', outboxDir: outbox, auditPath }
 
 await test('red: U write 业务文件 ⇒ deny', () => {
-  const d = decide(cfg, 'write', { file_path: 'C:\\work\\repo\\x.ts', content: 'x' })
+  const d = decide(cfg, 'write', { file_path: 'C:\\Users\\yan_w\\Documents\\Deepseek\\_upgrade\\repo\\x.ts', content: 'x' })
   assert.equal(d.kind, 'deny')
   assert.ok(d.reason.includes('outbox'))
+  // 越权路径（交易账本/插件）必须 deny：放行面未加宽
+  assert.equal(decide(cfg, 'write', { file_path: join(base, 'stocks', 'picks.json') }).kind, 'deny')
+  assert.equal(decide(cfg, 'write', { file_path: join(base, 'local', 'todo-ledger.md') }).kind, 'deny')
+  assert.equal(decide(cfg, 'edit', { file_path: join(base, 'plugins', 'x.js') }).kind, 'deny')
 })
 
 await test('red: U write outbox/to-U-* ⇒ deny（只许 to-A-/to-ISO-）', () => {
@@ -113,6 +117,9 @@ await test('apply: U write 被拦且不调用 next；非 U 放行且调用 next�
   // 非 U ⇒ allow
   const other = await run(ctx, makeExec(OTHER, 'pwsh', { command: 'dir' }))
   assert.equal(other.called, true)
+  // 非 U 会话 write 不受门禁影响（仍调用 next）
+  const otherWrite = await run(ctx, makeExec(OTHER, 'write', { file_path: join(base, 'business', 'x.md'), content: 'x' }))
+  assert.equal(otherWrite.called, true)
   // 审计文件存在且含拒绝
   const lines = readFileSync(auditPath, 'utf8').trim().split('\n').filter(Boolean)
   assert.ok(lines.length >= 2, '至少 2 条审计（2 次拒绝）')
@@ -126,6 +133,28 @@ await test('apply: enabled:false ⇒ 不拦截（回滚开关有效）', async (
   const inst = apply(ctx, { ...cfg, enabled: false, uSessionId: U })
   assert.equal(ctx.handlers.length, 0, 'enabled:false 不注册拦截')
   assert.equal(inst.cfg.enabled, false)
+})
+
+// ── 用户 2026-12-01 11:31 批准（按方案实施）＋ U 11:33 口径澄清件 to-A-u-u-write-r1-clarify-20261201.md：U 写清单通道（方案丙，单文件放行）────────────
+const listBase = mkdtempSync(join(tmpdir(), 'u-tool-gate-list-'))
+const listSessionMap = join(listBase, 'local', 'protocol', 'session-map.json')
+const listFile = join(listBase, 'local', 'todo-list-simple.md')
+const listCfg = { ...cfg, sessionMapPath: listSessionMap }
+
+await test('green: U write/edit 清单文件 ⇒ allow（路径由 sessionMapPath 推导，不写死常量）', () => {
+  assert.equal(decide(listCfg, 'write', { file_path: listFile, content: 'x' }).kind, 'allow')
+  assert.equal(decide(listCfg, 'edit', { file_path: listFile, old_string: 'a', new_string: 'b' }).kind, 'allow')
+})
+
+await test('red: 其它路径仍 deny（ledger/.bak/业务路径/相对路径/缺 sessionMapPath）', () => {
+  const ledger = join(listBase, 'local', 'todo-ledger.md')
+  assert.equal(decide(listCfg, 'write', { file_path: ledger }).kind, 'deny')
+  assert.equal(decide(listCfg, 'edit', { file_path: ledger }).kind, 'deny')
+  assert.equal(decide(listCfg, 'write', { file_path: listFile + '.bak' }).kind, 'deny')
+  assert.equal(decide(listCfg, 'edit', { file_path: 'C:\\business\\x.ts' }).kind, 'deny')
+  assert.equal(decide(listCfg, 'write', { file_path: 'todo-list-simple.md' }).kind, 'deny')
+  assert.equal(decide(listCfg, 'pwsh', { command: 'dir' }).kind, 'deny')
+  assert.equal(decide({ ...cfg, sessionMapPath: '' }, 'write', { file_path: listFile }).kind, 'deny')
 })
 
 const failed = results.filter((r) => !r.ok)
