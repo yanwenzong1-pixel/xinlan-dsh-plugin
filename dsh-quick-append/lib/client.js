@@ -396,7 +396,13 @@ window.__ModuleLoader__.load({
 		*    commands = commandsOf / onSelect = insertionText / onSave = validateCommandDraft + withCommand*
 		*    / onDelete = withCommandRemoved。插槽组件自身 props 未变（向后兼容）。
 		*/
-		/** 存储键：沿用 `dsh-quick-append.*` 命名空间（与追加文案的 presets/text 三键互不覆盖）。 */
+		/**
+		* 旧版浏览器存储键（**仅用于一次性迁移**）。
+		*
+		* 2026-12-11 用户裁决：预存命令改为**宿主全局存储**（多设备同一份，不再随浏览器画像分裂）。
+		* 客户端首次连上宿主、且宿主还没有命令文件时，把本键里的数据作为种子上传；之后只读宿主。
+		* 键名与第三版保持一致，迁移读写都靠这个常量（不得自拼）。
+		*/
 		const COMMAND_STORE_KEY = "dsh-quick-append.commands";
 		const COMMAND_CONTENT_MAX = 2e3;
 		/** 删除二次确认的有效窗口（毫秒）：窗口内再点同一个「确认删除」才真的删。 */
@@ -497,12 +503,6 @@ window.__ModuleLoader__.load({
 				damaged: dropped > 0,
 				dropped
 			};
-		}
-		function serializeCommandStore(store) {
-			return JSON.stringify({
-				version: 1,
-				commands: commandsOf(store)
-			});
 		}
 		/** 列表（不可变视图）：结构异常时降级为空数组（调用方在渲染路径上，绝不能抛）。 */
 		function commandsOf(store) {
@@ -650,7 +650,7 @@ window.__ModuleLoader__.load({
 		*/
 		function commandWriteFailedText(reason) {
 			const detail = (typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "").trim();
-			return detail === "" ? "预存命令保存失败：本地存储不可用（当前页面内仍可继续使用，刷新后会丢失）" : "预存命令保存失败：" + detail + "（当前页面内仍可继续使用，刷新后会丢失）";
+			return detail === "" ? "预存命令保存失败：宿主存储不可用（当前页面内仍可继续使用，刷新后会丢失）" : "预存命令保存失败：" + detail + "（当前页面内仍可继续使用，刷新后会丢失）";
 		}
 		/**
 		* 向上拉起定位（纯函数）。范式沿用本仓既有 `menu-anchor.ts` 的 `dockMenuLineFor`：
@@ -846,7 +846,7 @@ window.__ModuleLoader__.load({
 			return {
 				name: file.name === "" ? "attachment" : file.name,
 				mediaType: file.type === "" ? "application/octet-stream" : file.type,
-				data: bytesToBase64(buffer)
+				data: await bytesToBase64(buffer)
 			};
 		}
 		/** 待办回读附件 → 浏览器 File（恢复时交给 conversation.createDrafts）。 */
@@ -1607,18 +1607,100 @@ window.__ModuleLoader__.load({
 		let cachedCommandStore = null;
 		/** 解析时发现的损坏条数（null = 本次没发现）；由组件在 effect 里一次性转成 toast。 */
 		let pendingCommandDamage = null;
+		/** 是否已与宿主同步过；false 时读取回落到旧 localStorage（升级瞬间不空菜单，也不丢迁移数据）。 */
+		let commandHydrated = false;
+		let commandHydrateTask = null;
+		/** 写盘串行链：保存/删除快速连点时按顺序 PUT，最后落地的就是最新整包。 */
+		let commandWriteChain = Promise.resolve();
+		/** 同浏览器多标签页通知频道（跨标签页收不到 storage 事件，改用 BroadcastChannel）。 */
+		const COMMAND_SYNC_CHANNEL = "dsh-quick-append.commands.sync";
+		let commandChannel = null;
+		/** 命令接口与待办同前缀（TODO_API_PATH 是插件 API 的唯一来源）。 */
+		function commandUrlPath(suffix) {
+			return TODO_API_PATH + suffix;
+		}
+		/** 旧 localStorage 数据（**仅迁移用**；读不到/读坏都按空处理）。 */
+		function legacyCommandStore() {
+			return parseCommandStore(readRawValue(COMMAND_STORE_KEY));
+		}
 		function currentCommandStore() {
-			if (cachedCommandStore === null) {
-				const parsed = parseCommandStore(readRawValue(COMMAND_STORE_KEY));
-				cachedCommandStore = parsed.store;
-				if (parsed.damaged) pendingCommandDamage = parsed.dropped;
-			}
+			if (cachedCommandStore !== null) return cachedCommandStore;
+			const parsed = legacyCommandStore();
+			cachedCommandStore = parsed.store;
+			if (parsed.damaged) pendingCommandDamage = parsed.dropped;
 			return cachedCommandStore;
 		}
-		/** 落盘整包并更新缓存；**失败直接抛**（由调用方转成可见提示，绝不静默吞掉）。 */
-		function commitCommandStore(store) {
-			localStorage.setItem(COMMAND_STORE_KEY, serializeCommandStore(store));
-			cachedCommandStore = store;
+		/** 用宿主返回的整包替换缓存（宽容解析；坏响应按空处理，渲染路径绝不抛）。 */
+		function adoptCommandStore(raw) {
+			const parsed = parseCommandStore(JSON.stringify(raw ?? {}));
+			cachedCommandStore = parsed.store;
+			if (parsed.damaged) pendingCommandDamage = parsed.dropped;
+			return parsed.store;
+		}
+		/**
+		* 首次加载：GET 宿主全量命令。
+		* · 宿主没有命令文件（exists=false）⇒ 把本浏览器旧 localStorage 数据上传做种（一次性迁移）；
+		* · 宿主已有 ⇒ 直接用宿主的（旧 localStorage 不再读取，避免两份互相覆盖）。
+		* 失败向上抛（调用方给可见提示）；在此之前缓存仍回落到旧 localStorage。
+		*/
+		async function hydrateCommandStore() {
+			if (commandHydrated) return;
+			if (commandHydrateTask !== null) return commandHydrateTask;
+			commandHydrateTask = (async () => {
+				const body = await readTodoJson(await fetch(commandUrlPath("/commands")));
+				if (body.exists !== true) {
+					const legacy = legacyCommandStore();
+					if (legacy.damaged) pendingCommandDamage = legacy.dropped;
+					adoptCommandStore((await readTodoJson(await fetch(commandUrlPath("/commands"), {
+						method: "PUT",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ store: legacy.store })
+					}))).store ?? legacy.store);
+				} else {
+					if (body.damaged === true) pendingCommandDamage = Number(body.dropped) || 0;
+					adoptCommandStore(body.store);
+				}
+				commandHydrated = true;
+			})().finally(() => {
+				commandHydrateTask = null;
+			});
+			return commandHydrateTask;
+		}
+		/** 从宿主重读（跨标签页/切回页面时用）：返回整包是否变化（调用方据此 bump revision）。 */
+		let commandRefreshTask = null;
+		async function refreshCommandStoreFromHost() {
+			if (commandRefreshTask !== null) return commandRefreshTask;
+			commandRefreshTask = (async () => {
+				const body = await readTodoJson(await fetch(commandUrlPath("/commands")));
+				if (body.exists !== true) return false;
+				const next = parseCommandStore(JSON.stringify(body.store ?? {})).store;
+				const changed = JSON.stringify(commandsOf(cachedCommandStore)) !== JSON.stringify(commandsOf(next));
+				cachedCommandStore = next;
+				commandHydrated = true;
+				return changed;
+			})().finally(() => {
+				commandRefreshTask = null;
+			});
+			return commandRefreshTask;
+		}
+		/** 通知同浏览器的其它标签页「命令已变」。 */
+		function broadcastCommandStore() {
+			try {
+				commandChannel?.postMessage({ kind: "commands-changed" });
+			} catch {}
+		}
+		/** 落盘整包（串行）：成功返回宿主规范化后的整包；失败直接抛给调用方转成可见提示。 */
+		function persistCommandStore(store) {
+			const run = commandWriteChain.then(async () => {
+				adoptCommandStore((await readTodoJson(await fetch(commandUrlPath("/commands"), {
+					method: "PUT",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ store })
+				}))).store ?? store);
+				broadcastCommandStore();
+			});
+			commandWriteChain = run.catch(() => {});
+			return run;
 		}
 		function readCommands() {
 			return commandsOf(currentCommandStore());
@@ -1868,12 +1950,46 @@ window.__ModuleLoader__.load({
 				};
 			}, []);
 			(0, react.useEffect)(() => {
+				let alive = true;
+				hydrateCommandStore().then(() => {
+					if (alive) setCommandRevision((n) => n + 1);
+				}).catch((error) => {
+					if (alive) showToast("预存命令读取失败：" + errorTextOf(error, "网络错误") + "（本页暂用本地旧数据）");
+				});
+				return () => {
+					alive = false;
+				};
+			}, [showToast]);
+			(0, react.useEffect)(() => {
+				let channel = null;
+				try {
+					channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(COMMAND_SYNC_CHANNEL) : null;
+				} catch {
+					channel = null;
+				}
+				commandChannel = channel;
+				const sync = () => {
+					refreshCommandStoreFromHost().then((changed) => {
+						if (changed) setCommandRevision((n) => n + 1);
+					}).catch(() => {});
+				};
+				if (channel !== null) channel.onmessage = () => sync();
+				const onVisible = () => {
+					if (document.visibilityState === "visible") sync();
+				};
+				window.addEventListener("focus", onVisible);
+				document.addEventListener("visibilitychange", onVisible);
+				return () => {
+					if (channel !== null) try {
+						channel.close();
+					} catch {}
+					if (commandChannel === channel) commandChannel = null;
+					window.removeEventListener("focus", onVisible);
+					document.removeEventListener("visibilitychange", onVisible);
+				};
+			}, []);
+			(0, react.useEffect)(() => {
 				const onStorage = (event) => {
-					if (event.key === "dsh-quick-append.commands") {
-						cachedCommandStore = null;
-						setCommandRevision((n) => n + 1);
-						return;
-					}
 					if (event.key !== null && event.key !== "dsh-quick-append.presets") return;
 					cachedPresetStore = null;
 					writerRef.current?.flush();
@@ -1922,7 +2038,12 @@ window.__ModuleLoader__.load({
 				setTodoConfirmId(null);
 				if (refocus) commandButtonRef.current?.focus();
 			}, []);
-			const openCommandMenu = (0, react.useCallback)(() => {
+			const openCommandMenu = (0, react.useCallback)(async () => {
+				try {
+					await hydrateCommandStore();
+				} catch (error) {
+					showToast("预存命令读取失败：" + errorTextOf(error, "网络错误") + "（本页暂用本地旧数据）");
+				}
 				if (readCommands().length === 0) {
 					showToast(COMMAND_EMPTY_TOAST);
 					return;
@@ -1966,7 +2087,12 @@ window.__ModuleLoader__.load({
 				setDialogTab("preset");
 				setTodoConfirmId(null);
 			}, []);
-			const openCommandDialog = (0, react.useCallback)((initialTab = "preset") => {
+			const openCommandDialog = (0, react.useCallback)(async (initialTab = "preset") => {
+				try {
+					await hydrateCommandStore();
+				} catch (error) {
+					showToast("预存命令读取失败：" + errorTextOf(error, "网络错误") + "（本页暂用本地旧数据）");
+				}
 				setMenuOpen(false);
 				setMenuLine(null);
 				setEditing(false);
@@ -1982,14 +2108,14 @@ window.__ModuleLoader__.load({
 						height: window.innerHeight
 					}
 				}));
-			}, [resetCommandDraft]);
+			}, [resetCommandDraft, showToast]);
 			const beginEditCommand = (0, react.useCallback)((command) => {
 				setEditingCommandId(command.id);
 				setCommandDraft(commandDraftOf(command));
 				setCommandError(null);
 				setDiscardConfirm(false);
 			}, []);
-			const saveCommandDraft = (0, react.useCallback)(() => {
+			const saveCommandDraft = (0, react.useCallback)(async () => {
 				const decision = validateCommandDraft(commandDraft);
 				if (!decision.ok) {
 					setCommandError(decision.message);
@@ -1998,13 +2124,13 @@ window.__ModuleLoader__.load({
 				const store = currentCommandStore();
 				const next = editingCommandId === null ? withCommandAdded(store, decision.value, createCommandId(commandIdsOf(store))) : withCommandUpdated(store, editingCommandId, decision.value);
 				cachedCommandStore = next;
+				setCommandRevision((n) => n + 1);
 				try {
-					commitCommandStore(next);
+					await persistCommandStore(next);
 				} catch (error) {
 					setCommandError(commandWriteFailedText(error));
 					return;
 				}
-				setCommandRevision((n) => n + 1);
 				setCommandDraft({
 					title: "",
 					content: ""
@@ -2018,19 +2144,19 @@ window.__ModuleLoader__.load({
 				editingCommandId,
 				showToast
 			]);
-			const requestDeleteCommand = (0, react.useCallback)((id) => {
+			const requestDeleteCommand = (0, react.useCallback)(async (id) => {
 				const decision = nextDeleteConfirm(deleteConfirm, id, Date.now());
 				setDeleteConfirm(decision.state);
 				if (!decision.confirmed) return;
 				const next = withCommandRemoved(currentCommandStore(), id);
 				cachedCommandStore = next;
+				setCommandRevision((n) => n + 1);
 				try {
-					commitCommandStore(next);
+					await persistCommandStore(next);
 				} catch (error) {
 					setCommandError(commandWriteFailedText(error));
 					return;
 				}
-				setCommandRevision((n) => n + 1);
 				if (editingCommandId === id) {
 					setEditingCommandId(null);
 					setCommandDraft({
@@ -2683,7 +2809,9 @@ window.__ModuleLoader__.load({
 			}, command.title)) : renderTodoRows()), (0, react.createElement)("div", { className: "dsh-qa-menu-foot" }, (0, react.createElement)("span", { className: "dsh-qa-meta-text" }, menuTab === "preset" ? "左键插入正文 · 右键录入/编辑" : TODO_LIST_HINT), menuListOverflow ? (0, react.createElement)("span", { className: "dsh-qa-menu-more" }, COMMAND_MENU_OVERFLOW_HINT) : null, (0, react.createElement)("button", {
 				type: "button",
 				className: "dsh-qa-btn",
-				onClick: () => openCommandDialog(menuTab)
+				onClick: () => {
+					openCommandDialog(menuTab);
+				}
 			}, "管理"))) : null, commandDialogOpen ? (0, react.createElement)("div", {
 				key: "command-mask",
 				className: "dsh-qa-mask",
@@ -2738,7 +2866,9 @@ window.__ModuleLoader__.load({
 				}, "编辑"), (0, react.createElement)("button", {
 					type: "button",
 					className: "dsh-qa-btn" + (armed ? " dsh-qa-btn-danger" : ""),
-					onClick: () => requestDeleteCommand(command.id)
+					onClick: () => {
+						requestDeleteCommand(command.id);
+					}
 				}, armed ? "确认删除" : "删除"));
 			})), (0, react.createElement)("div", { className: "dsh-qa-form" }, (0, react.createElement)("div", { className: "dsh-qa-field" }, (0, react.createElement)("div", { className: "dsh-qa-label" }, "标题（菜单里显示）", (0, react.createElement)("span", { className: "dsh-qa-head-count" }, "≤ " + String(50) + " 字")), (0, react.createElement)("input", {
 				className: "dsh-qa-input",
@@ -2770,7 +2900,9 @@ window.__ModuleLoader__.load({
 			}, "取消编辑"), (0, react.createElement)("button", {
 				type: "button",
 				className: "dsh-qa-btn dsh-qa-btn-primary",
-				onClick: saveCommandDraft
+				onClick: () => {
+					saveCommandDraft();
+				}
 			}, editingCommandId === null ? "新增" : "保存修改"), (0, react.createElement)("button", {
 				type: "button",
 				className: "dsh-qa-btn",

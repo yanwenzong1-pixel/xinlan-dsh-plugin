@@ -99,23 +99,28 @@ DSH 输入区（composer）右侧的两个工具按钮：
 - 净化：标题级剔除「更新日志/变更记录/操作日志/运行摘要/验收清单/路线图」等非约束章节；
 - 预算：`DEFAULT_BUDGET_CHARS = 240000`（≈60k token），超限按「整文件优先保留」（根规范 > docs > 插件目录）裁剪并标注省略清单（`:65`）。
 
-## 三、持久化（全部在浏览器 localStorage）
+## 三、持久化（追加文案在浏览器；预存命令在宿主，v0.6.1 起）
 
-| 键 | 结构 | 说明 |
-| --- | --- | --- |
-| `dsh-quick-append.presets` | `{version:1, workspaces:{[workspaceId]:{appendText}}}` | 追加文案，**按工作区隔离**（`preset-store.ts:17`、`:57-60`） |
-| `dsh-quick-append.commands` | `{version:1, commands:[{id,title,content}]}` | 预存命令，数组顺序即展示顺序（`command-store.ts:26-27`） |
-| `dsh-quick-append.llm` | `'1'` / `'0'` | 「LLM优化」开关，缺省视为开（`client/index.ts:137`、`:837`） |
-| `dsh-quick-append.goal` | `'1'` / `'0'` | goal 模式开关，缺省视为开（`:138`、`:845`） |
-| `dsh-quick-append.text` | 旧版单键文案 | **迁移源**：首次读到就迁给当前工作区，随后删除旧键（`preset-store.ts:18`、`client/index.ts:737-750`） |
+| 位置 | 键/路径 | 结构 | 说明 |
+| --- | --- | --- | --- |
+| 浏览器 localStorage | `dsh-quick-append.presets` | `{version:1, workspaces:{[workspaceId]:{appendText}}}` | 追加文案，**按工作区隔离**（`preset-store.ts:17`、`:57-60`） |
+| **宿主文件** | `<DSH_HOME>/storages/dsh-quick-append-commands/commands.json` | `{version:1, commands:[{id,title,content}]}` | **预存命令（v0.6.1 起全局一份）**，数组顺序即展示顺序（`command-files.ts`） |
+| 浏览器 localStorage | `dsh-quick-append.commands` | `{version:1, commands:[…]}` | **仅迁移源**：宿主还没有命令文件时，客户端把本浏览器旧数据上传做种一次；之后不再读写 |
+| 浏览器 localStorage | `dsh-quick-append.llm` | `'1'` / `'0'` | 「LLM优化」开关，缺省视为开（`client/index.ts:137`、`:837`） |
+| 浏览器 localStorage | `dsh-quick-append.goal` | `'1'` / `'0'` | goal 模式开关，缺省视为开（`:138`、`:845`） |
+| 浏览器 localStorage | `dsh-quick-append.text` | 旧版单键文案 | **迁移源**：首次读到就迁给当前工作区，随后删除旧键（`preset-store.ts:18`、`client/index.ts:737-750`） |
+| 宿主文件 | `<DSH_HOME>/storages/dsh-quick-append-todos/<id>/` | `content.md` + `meta.json` + `files/` | 「待办」条目（v0.6.0，`todo-files.ts`） |
 
 - 「当前工作区」解析：工作区列表里 `sessionIds` 含当前会话的那条的 `workspaceId`；解析不出 →
   占位桶 `__no-workspace__`（`preset-store.ts:21`）。
 - 写入：打开弹窗时**捕获**工作区键，保存带键提交（编辑期间切换工作区只写回原工作区）；
   合并写入窗口 `PRESET_WRITE_COALESCE_MS = 250`；`pagehide` / `visibilitychange` / 切工作区 / 卸载四处 flush。
+- 预存命令（v0.6.1）：保存/删除即 `PUT /api/commands` 写宿主文件（**原子写**：`.tmp-<rand>` → rename，读方看不到半截）；
+  首屏 `GET /api/commands`，`exists=false` 时把本浏览器旧数据上传做种（**只迁移一次**，之后以宿主为准）。
+  写盘串行化；失败可见提示（`预存命令保存失败：…（当前页面内仍可继续使用，刷新后会丢失）`）。
 - 失败处理：**先内存后落盘**，失败弹可见提示（追加文案 `追加文案保存失败：…（当前页面内仍可继续使用，刷新后会丢失）`、
-  预存命令 `预存命令保存失败：…`），不假装写成功。
-- 多标签页：监听 `storage` 事件失效缓存并重算（先失效再 flush，避免用旧缓存整包覆盖别的标签页刚写的内容）。
+  预存命令同口径），不假装写成功。
+- 多标签页：追加文案监听 `storage` 事件失效缓存并重算；预存命令用 `BroadcastChannel` 广播 + 窗口重新可见时从宿主重读。
 - 脏数据宽容：整包损坏 → 空列表 + 「读取失败」提示；部分损坏 → 保留可读条目 + 「已忽略 N 条」。
 
 ## 四、预存命令的校验与交互细节
@@ -211,8 +216,9 @@ node scripts/e2e-preset-commands.mjs     # 预存命令菜单/弹窗/待办（81
 5. **客户端改动必须重新构建并刷新浏览器**：只改 `src/client/**` 也要跑 `tsdown`，然后 Ctrl+F5。
 6. **`Shift+Alt+F` 依赖输入面判定**：新输入面认 `data-composer-input`（Lexical contenteditable），
    旧 textarea 作为兜底；判定为纯函数 + 回归测试（`test/shortcut-target.test.mjs`）。
-7. **localStorage 是唯一存储**：清浏览器数据 = 丢文案与预存命令；隐私模式/配额超限会有可见失败提示，
-   本页仍可用但刷新即丢。
+7. **预存命令已改宿主全局存储（v0.6.1）**：命令存 `<DSH_HOME>/storages/dsh-quick-append-commands/commands.json`，
+   换设备/换浏览器只要连同一台宿主就是同一份；清浏览器数据不再丢命令（只有宿主文件才能删掉它）。
+   追加文案仍按浏览器 localStorage 保存（清浏览器数据会丢文案）。
 8. **图片全失败会降级**：此时只在结果里标注「未采纳图片信息」，不会编造图片内容。
 9. **spec 上下文缓存写在 `$DSH_HOME`**，不进源仓库；缓存损坏会自动回退全量重建，不抛错。
 10. **客户端源码不受 tsc 检查**：`tsconfig.json` 显式 `exclude: ["src/client"]`，客户端正确性靠
@@ -240,6 +246,28 @@ node scripts/e2e-preset-commands.mjs     # 预存命令菜单/弹窗/待办（81
 
 以下为历史记录，条目按时间倒序保留原文（**注意 v0.3.0 一节里的「模型/思考强度可在设置里覆盖」
 已被 v0.3.1 的宿主策略单点取代**，勿照该节配置）。
+
+## v0.6.1 — 待办附件修复 + 预存命令改宿主全局存储（2026-12-11）
+
+**用户需求（逐字要点）**：① 输入区**带图片**时点「增加待办」会报错、存不进去 —— 要求带图片/附件的提示词都能
+顺利保存（可直接存 Base64 或转换后保存）；② 预存快捷提示词现在在浏览器 localStorage，家里/公司两份不同步 ——
+要求**挪到宿主**，以当前这台浏览器的数据为准。
+
+**修了什么 / 怎么改**：
+- **附件 base64 bug（根因）**：`fileToTodoPayload` 调 `bytesToBase64(buffer)` 时**少写 `await`** —— 异步函数返回
+  Promise，`JSON.stringify` 后 `data={}`，宿主校验报「第 1 个附件内容不是合法 base64」。补上 `await`；真实 fs
+  roundtrip 已验证附件字节与上传图片**逐字一致**（新增回归门禁 W8 防复发）。
+- **预存命令宿主全局化**：新增宿主叶子 `src/lib/command-files.ts`，存
+  `<DSH_HOME>/storages/dsh-quick-append-commands/commands.json`（原子写 `.tmp-<rand>` → rename）；宿主 API 新增
+  `GET/PUT /api/commands`（写入前用 `validateCommandStore` 整包权威校验，非法 400）。
+- **一次性迁移**：客户端首屏 `GET /api/commands`，宿主 `exists=false` 时把本浏览器旧 localStorage 数据上传做种
+  （**只迁移一次**；之后以宿主为准，旧键不再读写）。
+- **同步与失败面**：写盘串行化、先内存后宿主；`BroadcastChannel` + 窗口重新可见时从宿主重读（多标签页一致）；
+  失败提示「预存命令保存失败：…（当前页面内仍可继续使用，刷新后会丢失）」。
+- **门禁**：`node --test` **288 pass / 0 fail**（289 例，含新增 `command-files` 6 例、`validateCommandStore` 4 例、
+  W8/W9 接线门禁）；真机（dev 3090，宿主重启 `rb-5919beef85fb`）**10/10 通过**：迁移 → 菜单可见、带图存待办
+  （附件字节逐字一致）→ 取回正文+图片并消费、另一浏览器（无 localStorage）读到同一份宿主命令。
+- 证据：`docs/quick-append-20261211/verify-20261211.json` + 4 张截图（A2/B4/C3/D1）。
 
 ## v0.6.0 — 「待办」Tab：把当前输入区内容存本地文件仓，之后取回并消费（2026-11-10）
 

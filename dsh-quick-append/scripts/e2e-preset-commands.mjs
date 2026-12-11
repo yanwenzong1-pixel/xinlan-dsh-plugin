@@ -7,14 +7,16 @@
  *  ③ 点条目真的把正文写进了 composer 且光标落在末尾；④ 刷新后真的还在；
  *  ⑤ 遮罩/滚动/resize/Esc/互斥这些"浏览器里才存在"的时机。
  *
- * 数据纪律（铁律 49）：**不切工作区、不建会话、不碰宿主数据**。
- * 全程只在自己这个浏览器上下文里读写 localStorage（与用户的浏览器互不相干）。
+ * 数据纪律（铁律 49）：**不切工作区、不建会话**。
+ * v0.6.1 起预存命令存宿主文件：本脚本进场备份 commands.json、退场原样恢复（原本没有文件就删掉测试文件）；
+ * 「待办」段会清空宿主待办仓（脚本一直是这个口径，跑前请确认没有你要保留的待办）。
+ * 其余浏览器状态只动本脚本自己的上下文。
  *
  * 用法：node scripts/e2e-preset-commands.mjs [devUrl]
  */
 import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { statSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { statSync, readdirSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 // 期望值直接取叶子的纯函数（与实现同一来源，避免脚本里再抄一份拼接规则）。
 import { insertionText, COMMAND_MENU_OVERFLOW_HINT } from '../src/lib/command-store.ts'
@@ -43,6 +45,20 @@ const pwPath = needEnv('PW_PATH', 'playwright/index.js 绝对路径')
 const pw = (await import(pathToFileURL(pwPath).href)).default
 
 const COMMAND_KEY = 'dsh-quick-append.commands'
+/** v0.6.1 起预存命令存宿主文件（不再是 localStorage）；E2E 直接读写该文件（与宿主同口径）。 */
+const COMMAND_ROOT = join(DSH_HOME, 'storages', 'dsh-quick-append-commands')
+const COMMAND_FILE = join(COMMAND_ROOT, 'commands.json')
+/** 进场备份原文件，退场原样恢复（不碰用户真实命令；原本没有文件就删掉测试文件）。 */
+let commandBackup = { hadFile: false, raw: null }
+function backupCommandFile() {
+  try { commandBackup = { hadFile: true, raw: readFileSync(COMMAND_FILE, 'utf8') } } catch { commandBackup = { hadFile: false, raw: null } }
+}
+function restoreCommandFile() {
+  try {
+    if (commandBackup.hadFile) { mkdirSync(COMMAND_ROOT, { recursive: true }); writeFileSync(COMMAND_FILE, commandBackup.raw, 'utf8') }
+    else rmSync(COMMAND_FILE, { force: true })
+  } catch { /* 恢复失败不掩盖主结果 */ }
+}
 const PRESET_KEY = 'dsh-quick-append.presets'
 const CMD_BTN = 'button[aria-label="预存命令"]'
 const APPEND_BTN = 'button[title="点击追加 / 右键设置"]'
@@ -82,18 +98,32 @@ const colorNear = (actual, r, g, b, a = 1) => {
  */
 const clickIt = async (locator) => { await locator.first().dispatchEvent('click', { bubbles: true }) }
 
-const readCommands = (page) => page.evaluate((key) => localStorage.getItem(key), COMMAND_KEY)
+const readCommands = () => { try { return readFileSync(COMMAND_FILE, 'utf8') } catch { return null } }
+/** 当前命令条数（读文件；读不出/损坏 → -1）。 */
+const commandCount = () => { try { const store = JSON.parse(readFileSync(COMMAND_FILE, 'utf8')); return Array.isArray(store?.commands) ? store.commands.length : -1 } catch { return -1 } }
+/** 等宿主命令文件达到期望状态（保存/删除是异步 PUT；固定 sleep 容易偶发红）。 */
+const waitOrderedCommands = async (predicate, timeout = 5000) => {
+  const started = Date.now()
+  let last = null
+  while (Date.now() - started < timeout) {
+    try { last = JSON.parse(readFileSync(COMMAND_FILE, 'utf8')) } catch { last = null }
+    if (predicate(last)) return last
+    await new Promise((resolve) => setTimeout(resolve, 120))
+  }
+  return last
+}
 
 /** 种入/清空预存命令并刷新（只动本上下文）。 */
 async function seedAndReload(page, raw) {
-  await page.evaluate(({ key, value }) => {
-    if (value === null) localStorage.removeItem(key)
-    else localStorage.setItem(key, value)
-    localStorage.removeItem('dsh-quick-append.presets')
-  }, { key: COMMAND_KEY, value: raw })
+  // 直接写宿主文件（v0.6.1 存储位置）：host 侧 get 每次读盘，所以写文件 + reload 即可生效。
+  mkdirSync(COMMAND_ROOT, { recursive: true })
+  if (raw === null) rmSync(COMMAND_FILE, { force: true })
+  else writeFileSync(COMMAND_FILE, raw, 'utf8')
+  // 清掉本上下文旧 localStorage：避免宿主文件被删时又把它当迁移源上传（干扰空态/损坏用例）。
+  await page.evaluate(({ key }) => { try { localStorage.removeItem(key); localStorage.removeItem('dsh-quick-append.presets') } catch { /* ignore */ } }, { key: COMMAND_KEY })
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.waitForSelector(CMD_BTN, { state: 'attached', timeout: 30_000 })
-  await page.waitForTimeout(1000)
+  await page.waitForTimeout(1200)
 }
 
 /**
@@ -296,13 +326,14 @@ const dialogFitOf = (page) => page.evaluate((sel) => {
 }, DIALOG)
 
 /** 打开空态/有数据两种左键菜单。 */
-const openMenu = async (page) => { await clickIt(page.locator(CMD_BTN)); await page.waitForTimeout(250) }
+const openMenu = async (page) => { await clickIt(page.locator(CMD_BTN)); await page.waitForTimeout(600) }
 const closeMenu = async (page) => { await page.keyboard.press('Escape'); await page.waitForTimeout(200) }
 
 let browser = null
 try {
   browser = await pw.chromium.launch({ headless: true })
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
+  backupCommandFile()
   const auth = await applyDshWebAuth(ctx, base)
   const page = await ctx.newPage()
   const errors = []
@@ -402,7 +433,7 @@ try {
   await clickIt(page.locator(`${DIALOG} .dsh-qa-btn-primary`))
   await page.waitForTimeout(200)
   const emptyErr = await page.locator(ERR).first().textContent().catch(() => null)
-  check('F6 标题为空点「新增」→ 报错且不写入', emptyErr !== null && emptyErr.includes('标题') && (await readCommands(page)) === null, String(emptyErr))
+  check('F6 标题为空点「新增」→ 报错且不写入', emptyErr !== null && emptyErr.includes('标题') && commandCount() === 0, String(emptyErr))
 
   await page.locator(`${DIALOG} .dsh-qa-input`).fill(T1, { force: true })
   await page.locator(`${DIALOG} .dsh-qa-textarea`).fill('文'.repeat(2001), { force: true })
@@ -410,14 +441,14 @@ try {
   await page.waitForTimeout(200)
   const longErr = await page.locator(ERR).first().textContent().catch(() => null)
   check('F6b 正文 2001 字（超上限 1 字）→ 报错且不写入',
-    longErr !== null && longErr.includes('2000') && (await readCommands(page)) === null, String(longErr))
+    longErr !== null && longErr.includes('2000') && commandCount() === 0, String(longErr))
 
   // ── 新增（需求 4.2/4.5/6.1）──
   await page.locator(`${DIALOG} .dsh-qa-textarea`).fill(C1, { force: true })
   await clickIt(page.locator(`${DIALOG} .dsh-qa-btn-primary`))
   await page.waitForTimeout(500)
-  const savedRaw = await readCommands(page)
-  const saved = (() => { try { return JSON.parse(savedRaw ?? 'null') } catch { return null } })()
+  const saved = await waitOrderedCommands((store) => Array.isArray(store?.commands) && store.commands.length === 1 && store.commands[0]?.title === T1)
+  const savedRaw = JSON.stringify(saved)
   check('F7 新增落盘：version=1、恰好 1 条、字段只有 id/title/content，正文逐字（含换行）',
     saved !== null && saved.version === 1 && Array.isArray(saved.commands) && saved.commands.length === 1 &&
     saved.commands[0].title === T1 && saved.commands[0].content === C1 &&
@@ -492,7 +523,8 @@ try {
   await page.waitForTimeout(250)
   check('F11c 再次点击按钮关闭菜单', (await page.locator(MENU).count()) === 0)
   await openMenu(page)
-  await page.mouse.click(60, 200)
+  // 面板外空白处（不要点侧栏：侧栏项会导航离开输入区，按钮就没了 —— 2026-12-11 真机踩到）
+  await page.mouse.click(760, 160)
   await page.waitForTimeout(250)
   let outsideClosed = (await page.locator(MENU).count()) === 0
   let outsideHow = '真实指针点击'
@@ -539,7 +571,7 @@ try {
   await page.locator(`${DIALOG} .dsh-qa-input`).fill(T2, { force: true })
   await clickIt(page.locator(`${DIALOG} .dsh-qa-btn-primary`))
   await page.waitForTimeout(400)
-  const edited = JSON.parse((await readCommands(page)) ?? 'null')
+  const edited = await waitOrderedCommands((store) => Array.isArray(store?.commands) && store.commands[0]?.title === T2)
   check('F15 修改落盘：标题变了、正文与 id 未变、条数仍为 1',
     edited !== null && edited.commands.length === 1 && edited.commands[0].title === T2 &&
     edited.commands[0].content === C1 && edited.commands[0].id === saved.commands[0].id,
@@ -577,7 +609,7 @@ try {
     armedText.includes('确认删除') && afterFirst.commands.length === 1, `rows=${String(afterFirst.commands.length)}`)
   await clickIt(page.locator(`${DIALOG} .dsh-qa-cmd-row button`, { hasText: '确认删除' }))
   await page.waitForTimeout(400)
-  const afterDelete = JSON.parse((await readCommands(page)) ?? 'null')
+  const afterDelete = await waitOrderedCommands((store) => Array.isArray(store?.commands) && store.commands.length === 0)
   check('F17b 第二次点才真的删除并落盘', Array.isArray(afterDelete.commands) && afterDelete.commands.length === 0, JSON.stringify(afterDelete))
   check('F17c 删除有成功提示', (await page.evaluate(() => document.body.innerText)).includes('预存命令已删除'))
   await page.keyboard.press('Escape')
@@ -1127,6 +1159,7 @@ try {
   check('F20 无本组件相关控制台错误', mine.length === 0, mine.slice(0, 2).join(' | ').slice(0, 200))
 } finally {
   if (browser !== null) { try { await browser.close() } catch { /* 已关 */ } }
+  restoreCommandFile()
 }
 
 const failed = results.filter((r) => !r.ok)

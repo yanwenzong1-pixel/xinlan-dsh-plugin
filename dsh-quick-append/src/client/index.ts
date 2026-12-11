@@ -103,7 +103,6 @@ import {
   commandsOf,
   commandOf,
   parseCommandStore,
-  serializeCommandStore,
   createCommandId,
   withCommandAdded,
   withCommandUpdated,
@@ -185,7 +184,9 @@ async function fileToTodoPayload(file: File): Promise<{ name: string; mediaType:
   return {
     name: file.name === '' ? 'attachment' : file.name,
     mediaType: file.type === '' ? 'application/octet-stream' : file.type,
-    data: bytesToBase64(buffer),
+    // 2026-12-11 真机缺陷：bytesToBase64 是 async，这里少写 await 会把 Promise 直接塞进 JSON，
+    // 序列化后 data={} ⇒ 宿主报「第 N 个附件内容不是合法 base64」，带图/带附件的待办永远存不进去。
+    data: await bytesToBase64(buffer),
   }
 }
 
@@ -982,27 +983,111 @@ function readPreset(workspaceKey: string): string {
   return presetOf(currentPresetStore(), workspaceKey)
 }
 
-// ── 「预存命令」的浏览器侧 I/O（结构/键名/校验全在 src/lib/command-store.ts）────
-// 与追加文案同口径：一层内存缓存（读取在渲染路径上）+ 落盘失败**抛给调用方**转成可见提示。
-// 为什么不做合并写入器：命令只在用户点「新增/保存/删除」时写，本来就是低频显式动作，
-// 直接写盘能让成功/失败提示与这一笔操作严格对应（不需要 250ms 窗口）。
+// ── 「预存命令」的宿主存储 I/O（结构/键名/校验全在 src/lib/command-store.ts）────
+// 2026-12-11 用户裁决：命令不再存浏览器 localStorage（家里/公司两份不同步），改存**宿主全局仓**；
+// 客户端首次连上宿主、且宿主还没有命令文件时，把本浏览器旧数据作为种子上传一次。
+// 缓存仍然保留（渲染路径同步读取）；写盘失败直接抛给调用方转成可见提示，绝不静默吞掉。
 let cachedCommandStore: CommandStore | null = null
 /** 解析时发现的损坏条数（null = 本次没发现）；由组件在 effect 里一次性转成 toast。 */
 let pendingCommandDamage: number | null = null
+/** 是否已与宿主同步过；false 时读取回落到旧 localStorage（升级瞬间不空菜单，也不丢迁移数据）。 */
+let commandHydrated = false
+let commandHydrateTask: Promise<void> | null = null
+/** 写盘串行链：保存/删除快速连点时按顺序 PUT，最后落地的就是最新整包。 */
+let commandWriteChain: Promise<void> = Promise.resolve()
+/** 同浏览器多标签页通知频道（跨标签页收不到 storage 事件，改用 BroadcastChannel）。 */
+const COMMAND_SYNC_CHANNEL = COMMAND_STORE_KEY + '.sync'
+let commandChannel: BroadcastChannel | null = null
+
+/** 命令接口与待办同前缀（TODO_API_PATH 是插件 API 的唯一来源）。 */
+function commandUrlPath(suffix: string): string {
+  return TODO_API_PATH + suffix
+}
+
+/** 旧 localStorage 数据（**仅迁移用**；读不到/读坏都按空处理）。 */
+function legacyCommandStore(): ReturnType<typeof parseCommandStore> {
+  return parseCommandStore(readRawValue(COMMAND_STORE_KEY))
+}
 
 function currentCommandStore(): CommandStore {
-  if (cachedCommandStore === null) {
-    const parsed = parseCommandStore(readRawValue(COMMAND_STORE_KEY))
-    cachedCommandStore = parsed.store
-    if (parsed.damaged) pendingCommandDamage = parsed.dropped
-  }
+  if (cachedCommandStore !== null) return cachedCommandStore
+  const parsed = legacyCommandStore()
+  cachedCommandStore = parsed.store
+  if (parsed.damaged) pendingCommandDamage = parsed.dropped
   return cachedCommandStore
 }
 
-/** 落盘整包并更新缓存；**失败直接抛**（由调用方转成可见提示，绝不静默吞掉）。 */
-function commitCommandStore(store: CommandStore): void {
-  localStorage.setItem(COMMAND_STORE_KEY, serializeCommandStore(store))
-  cachedCommandStore = store
+/** 用宿主返回的整包替换缓存（宽容解析；坏响应按空处理，渲染路径绝不抛）。 */
+function adoptCommandStore(raw: unknown): CommandStore {
+  const parsed = parseCommandStore(JSON.stringify(raw ?? {}))
+  cachedCommandStore = parsed.store
+  if (parsed.damaged) pendingCommandDamage = parsed.dropped
+  return parsed.store
+}
+
+/**
+ * 首次加载：GET 宿主全量命令。
+ * · 宿主没有命令文件（exists=false）⇒ 把本浏览器旧 localStorage 数据上传做种（一次性迁移）；
+ * · 宿主已有 ⇒ 直接用宿主的（旧 localStorage 不再读取，避免两份互相覆盖）。
+ * 失败向上抛（调用方给可见提示）；在此之前缓存仍回落到旧 localStorage。
+ */
+async function hydrateCommandStore(): Promise<void> {
+  if (commandHydrated) return
+  if (commandHydrateTask !== null) return commandHydrateTask
+  commandHydrateTask = (async () => {
+    const body = await readTodoJson(await fetch(commandUrlPath('/commands')))
+    if (body.exists !== true) {
+      const legacy = legacyCommandStore()
+      if (legacy.damaged) pendingCommandDamage = legacy.dropped
+      const saved = await readTodoJson(await fetch(commandUrlPath('/commands'), {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ store: legacy.store }),
+      }))
+      adoptCommandStore(saved.store ?? legacy.store)
+    } else {
+      if (body.damaged === true) pendingCommandDamage = Number(body.dropped) || 0
+      adoptCommandStore(body.store)
+    }
+    commandHydrated = true
+  })().finally(() => { commandHydrateTask = null })
+  return commandHydrateTask
+}
+
+/** 从宿主重读（跨标签页/切回页面时用）：返回整包是否变化（调用方据此 bump revision）。 */
+let commandRefreshTask: Promise<boolean> | null = null
+async function refreshCommandStoreFromHost(): Promise<boolean> {
+  if (commandRefreshTask !== null) return commandRefreshTask
+  commandRefreshTask = (async () => {
+    const body = await readTodoJson(await fetch(commandUrlPath('/commands')))
+    if (body.exists !== true) return false
+    const next = parseCommandStore(JSON.stringify(body.store ?? {})).store
+    const changed = JSON.stringify(commandsOf(cachedCommandStore)) !== JSON.stringify(commandsOf(next))
+    cachedCommandStore = next
+    commandHydrated = true
+    return changed
+  })().finally(() => { commandRefreshTask = null })
+  return commandRefreshTask
+}
+
+/** 通知同浏览器的其它标签页「命令已变」。 */
+function broadcastCommandStore(): void {
+  try { commandChannel?.postMessage({ kind: 'commands-changed' }) } catch { /* 频道关闭/不可用：靠 focus 刷新兜底 */ }
+}
+
+/** 落盘整包（串行）：成功返回宿主规范化后的整包；失败直接抛给调用方转成可见提示。 */
+function persistCommandStore(store: CommandStore): Promise<void> {
+  const run = commandWriteChain.then(async () => {
+    const body = await readTodoJson(await fetch(commandUrlPath('/commands'), {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ store }),
+    }))
+    adoptCommandStore(body.store ?? store)
+    broadcastCommandStore()
+  })
+  commandWriteChain = run.catch(() => {})
+  return run
 }
 
 function readCommands(): readonly StoredCommand[] {
@@ -1314,17 +1399,46 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
     }
   }, [])
 
-  // 多标签页最终一致：另一个标签页改了同一份配置 ⇒ 丢掉内存缓存、重算本次渲染。
+  // 预存命令：首次与宿主同步（宿主还没有命令文件时，把本浏览器旧 localStorage 数据上传做种）。
+  useEffect(() => {
+    let alive = true
+    void hydrateCommandStore()
+      .then(() => { if (alive) setCommandRevision((n) => n + 1) })
+      .catch((error) => {
+        if (alive) showToast('预存命令读取失败：' + errorTextOf(error, '网络错误') + '（本页暂用本地旧数据）')
+      })
+    return () => { alive = false }
+  }, [showToast])
+
+  // 预存命令跨标签页/切回页面同步：本页保存后广播；其它页收到或重新可见时从宿主重读。
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null
+    try {
+      channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(COMMAND_SYNC_CHANNEL) : null
+    } catch { channel = null }
+    commandChannel = channel
+    const sync = (): void => {
+      void refreshCommandStoreFromHost()
+        .then((changed) => { if (changed) setCommandRevision((n) => n + 1) })
+        .catch(() => { /* 读不到就保持现状，不打扰用户 */ })
+    }
+    if (channel !== null) channel.onmessage = () => sync()
+    const onVisible = (): void => { if (document.visibilityState === 'visible') sync() }
+    window.addEventListener('focus', onVisible)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      if (channel !== null) { try { channel.close() } catch { /* ignore */ } }
+      if (commandChannel === channel) commandChannel = null
+      window.removeEventListener('focus', onVisible)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [])
+
+  // 多标签页最终一致：另一个标签页改了同一份「追加文案」⇒ 丢掉内存缓存、重算本次渲染。
   // 顺序要紧：**先置空缓存再 flush** —— 待写的那条会重新读整包（已含另一标签页的改动）再合并，
   // 反过来（先 flush 后置空）会用本页的旧缓存整包覆盖掉对方刚写的内容。
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {
-      // 另一个标签页改了**预存命令**：失效缓存并重算（列表与弹窗读的是同一份缓存）。
-      if (event.key === COMMAND_STORE_KEY) {
-        cachedCommandStore = null
-        setCommandRevision((n) => n + 1)
-        return
-      }
       if (event.key !== null && event.key !== PRESET_STORE_KEY) return
       cachedPresetStore = null
       writerRef.current?.flush()
@@ -1393,7 +1507,13 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
     if (refocus) commandButtonRef.current?.focus()
   }, [])
 
-  const openCommandMenu = useCallback((): void => {
+  const openCommandMenu = useCallback(async (): Promise<void> => {
+    // 首次打开前确保已从宿主取回（失败则回落旧 localStorage 缓存，仍可看到历史数据）。
+    try {
+      await hydrateCommandStore()
+    } catch (error) {
+      showToast('预存命令读取失败：' + errorTextOf(error, '网络错误') + '（本页暂用本地旧数据）')
+    }
     const list = readCommands()
     if (list.length === 0) {
       // 空态：不展示空菜单，改为引导右键录入（需求 3.4）
@@ -1431,7 +1551,12 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
     setTodoConfirmId(null)
   }, [])
 
-  const openCommandDialog = useCallback((initialTab: 'preset' | 'todo' = 'preset'): void => {
+  const openCommandDialog = useCallback(async (initialTab: 'preset' | 'todo' = 'preset'): Promise<void> => {
+    try {
+      await hydrateCommandStore()
+    } catch (error) {
+      showToast('预存命令读取失败：' + errorTextOf(error, '网络错误') + '（本页暂用本地旧数据）')
+    }
     setMenuOpen(false)
     setMenuLine(null)
     setEditing(false) // 互斥：与「点击追加」的右键弹窗不同时存在
@@ -1444,7 +1569,7 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
       panelHeight: COMMAND_DIALOG_HEIGHT,
       viewport: { width: window.innerWidth, height: window.innerHeight },
     }))
-  }, [resetCommandDraft])
+  }, [resetCommandDraft, showToast])
 
   const beginEditCommand = useCallback((command: StoredCommand): void => {
     setEditingCommandId(command.id)
@@ -1453,7 +1578,7 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
     setDiscardConfirm(false)
   }, [])
 
-  const saveCommandDraft = useCallback((): void => {
+  const saveCommandDraft = useCallback(async (): Promise<void> => {
     const decision = validateCommandDraft(commandDraft)
     if (!decision.ok) {
       // 校验不过：只提示，不写入（需求 4.4）
@@ -1465,13 +1590,13 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
       ? withCommandAdded(store, decision.value, createCommandId(commandIdsOf(store)))
       : withCommandUpdated(store, editingCommandId, decision.value)
     cachedCommandStore = next // 先内存：落盘失败时这一笔在本页仍可用（与追加文案同口径）
+    setCommandRevision((n) => n + 1) // 立即刷新左键菜单；落盘结果随后再提示
     try {
-      commitCommandStore(next)
+      await persistCommandStore(next)
     } catch (error) {
       setCommandError(commandWriteFailedText(error))
       return
     }
-    setCommandRevision((n) => n + 1) // 保存成功 → 左键菜单数据立即刷新（需求 4.5）
     setCommandDraft({ title: '', content: '' })
     setEditingCommandId(null)
     setCommandError(null)
@@ -1479,20 +1604,20 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
     showToast(COMMAND_SAVED_TEXT)
   }, [commandDraft, editingCommandId, showToast])
 
-  const requestDeleteCommand = useCallback((id: string): void => {
+  const requestDeleteCommand = useCallback(async (id: string): Promise<void> => {
     const decision = nextDeleteConfirm(deleteConfirm, id, Date.now())
     setDeleteConfirm(decision.state)
     if (!decision.confirmed) return // 第一次点击只进入待确认（需求 4.4：二次确认）
     const store = currentCommandStore()
     const next = withCommandRemoved(store, id)
     cachedCommandStore = next
+    setCommandRevision((n) => n + 1)
     try {
-      commitCommandStore(next)
+      await persistCommandStore(next)
     } catch (error) {
       setCommandError(commandWriteFailedText(error))
       return
     }
-    setCommandRevision((n) => n + 1)
     if (editingCommandId === id) {
       setEditingCommandId(null)
       setCommandDraft({ title: '', content: '' })
@@ -1968,12 +2093,12 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
         closeCommandMenu(false)
         return
       }
-      openCommandMenu()
+      void openCommandMenu()
     },
     onContextMenu: (event: MouseEvent) => {
       event.preventDefault() // 阻止浏览器原生右键菜单（需求 4.1）
       if (!commandGestureAllowed()) return
-      openCommandDialog()
+      void openCommandDialog()
     },
     onKeyDown: (event: any) => {
       // Shift+F10 / 菜单键 = 键盘版右键（需求 7.3）
@@ -1981,7 +2106,7 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
       if (!contextKey) return
       event.preventDefault()
       if (!commandGestureAllowed()) return
-      openCommandDialog()
+      void openCommandDialog()
     },
     style: ICON_BUTTON_STYLE,
   }
@@ -2248,7 +2373,7 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
                 menuListOverflow
                   ? createElement('span', { className: 'dsh-qa-menu-more' }, COMMAND_MENU_OVERFLOW_HINT)
                   : null,
-                createElement('button', { type: 'button', className: 'dsh-qa-btn', onClick: () => openCommandDialog(menuTab) }, '管理'),
+                createElement('button', { type: 'button', className: 'dsh-qa-btn', onClick: () => { void openCommandDialog(menuTab) } }, '管理'),
               ),
             )
           : null,
@@ -2326,7 +2451,7 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
                             {
                               type: 'button',
                               className: 'dsh-qa-btn' + (armed ? ' dsh-qa-btn-danger' : ''),
-                              onClick: () => requestDeleteCommand(command.id),
+                              onClick: () => { void requestDeleteCommand(command.id) },
                             },
                             armed ? '确认删除' : '删除',
                           ),
@@ -2391,7 +2516,7 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
                     : createElement('button', { type: 'button', className: 'dsh-qa-btn', onClick: requestCancelEdit }, '取消编辑'),
                   createElement(
                     'button',
-                    { type: 'button', className: 'dsh-qa-btn dsh-qa-btn-primary', onClick: saveCommandDraft },
+                    { type: 'button', className: 'dsh-qa-btn dsh-qa-btn-primary', onClick: () => { void saveCommandDraft() } },
                     editingCommandId === null ? '新增' : '保存修改',
                   ),
                   createElement('button', { type: 'button', className: 'dsh-qa-btn', onClick: requestCloseDialog }, '关闭'),

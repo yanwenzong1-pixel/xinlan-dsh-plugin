@@ -103,7 +103,7 @@ test('W6 宿主：/todos 增/列/读/删四路由，存储根来自 DSH_HOME，�
   assert.match(hostCode, /\/\^\\\/todos\\\/\(\[A-Za-z0-9-\]\{8,64\}\)\$/, '缺单条路由（且必须白名单 id 长度/字符）')
   assert.match(hostCode, /method === 'DELETE'/, '缺消费删除路由')
   assert.match(hostCode, /createTodoStore\(resolveTodoRoot\(\)\)/, '宿主必须用本地文件仓（不要内存态）')
-  assert.match(hostCode, /error instanceof TodoInputError \? 400 : 500/, '输入错误必须 400、IO 错误 500')
+  assert.match(hostCode, /error instanceof TodoInputError \? 400 : 500|error instanceof TodoInputError \|\| error instanceof CommandInputError/, '输入错误必须 400、IO 错误 500')
   assert.match(hostCode, /TODO_API_PATH/, '路由前缀必须取自叶子常量（单一来源）')
 })
 
@@ -111,4 +111,21 @@ test('W7 客户端 API 前缀与宿主同源（TODO_API_PATH），且只经 HTTP
   assert.match(raw, /TODO_API_PATH/, '客户端必须用叶子常量拼 URL，不得手写字面量')
   assert.match(raw, /function todoUrlPath\(/, '必须只有一个 URL 组装出口')
   assert.ok(!/node:fs|require\('fs'\)/.test(raw), '客户端不得直接碰 fs（文件仓只在宿主半）')
+})
+
+// ── W8 附件载荷编码（2026-12-11 真机 bug 回归锁）─────────────────────────
+test('W8 附件载荷必须是已编码字符串：fileToTodoPayload 必须 await bytesToBase64（少写 await 时 data 变成 Promise ⇒ 宿主报"不是合法 base64"）', () => {
+  const body = bodyFrom('async function fileToTodoPayload', '\n}')
+  assert.match(body, /const buffer = await file\.arrayBuffer\(\)/, '必须先读出 ArrayBuffer')
+  assert.match(body, /data: await bytesToBase64\(buffer\)/, '必须 await 编码结果 —— 否则 JSON 序列化后 data 是 {}，带图/带附件的待办永远存不进去')
+  assert.ok(!/data: bytesToBase64\(buffer\)/.test(body), '不得出现未 await 的旧写法')
+  assert.match(raw, /async function bytesToBase64/, '编码函数是异步的（这条断言就是 bug 的根因）')
+})
+
+// ── W9 宿主全局命令仓：GET/PUT /commands 与 DSH_HOME 存储根 ──────────────
+test('W9 宿主：/commands GET/PUT 两路由，存储根来自 DSH_HOME，输入错误 400', () => {
+  assert.match(hostCode, /rel === '\/commands' && req\.method === 'GET'/, '缺预存命令读取路由')
+  assert.match(hostCode, /rel === '\/commands' && req\.method === 'PUT'/, '缺预存命令写入路由')
+  assert.match(hostCode, /createCommandStoreFile\(resolveCommandRoot\(\)\)/, '宿主必须用本地文件仓（不要内存态）')
+  assert.match(hostCode, /CommandInputError/, '非法整包必须能映射成 400')
 })

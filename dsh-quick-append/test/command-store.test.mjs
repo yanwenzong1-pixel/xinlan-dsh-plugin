@@ -25,6 +25,8 @@ import {
   emptyCommandStore,
   parseCommandStore,
   serializeCommandStore,
+  validateCommandStore,
+  COMMAND_MAX_COUNT,
   commandsOf,
   commandOf,
   createCommandId,
@@ -93,7 +95,7 @@ test('C7 写盘失败文案非空、写明降级形态（禁止静默失败）',
   assert.ok(text.includes('预存命令') && text.includes('QuotaExceededError'))
   assert.ok(text.includes('刷新后会丢失'), '必须讲清降级形态，否则用户以为数据没丢')
   const noReason = commandWriteFailedText(undefined)
-  assert.ok(noReason.includes('本地存储不可用'), '无原因时必须有兜底文案（不得为空）')
+  assert.ok(noReason.includes('宿主存储不可用'), '无原因时必须有兜底文案（不得为空）')
   assert.notEqual(commandWriteFailedText(''), '')
 })
 
@@ -425,4 +427,46 @@ test('C43 待确认期间点另一条：目标切换、不误删前一条；isDe
   assert.equal(isDeleteConfirmActive(null, 'c2', 1300), false)
   assert.equal(isDeleteConfirmActive(other.state, 'c2', 1200 + DELETE_CONFIRM_MS), false, '到点即失效')
   assert.equal(nextDeleteConfirm(null, 'c1', Number.NaN).state.deadline, DELETE_CONFIRM_MS, 'now 非法时按 0 起算，deadline 必须仍是有限值')
+})
+
+// ── C44..C47 写入前权威校验（宿主 PUT 的整包准入，2026-12-11 宿主全局化）──────
+test('C44 合法整包：逐字段保留、按叶子序列化；title/content trim 后落库', () => {
+  const r = validateCommandStore({
+    version: 1,
+    commands: [
+      { id: 'c1', title: '  甲  ', content: '  正文甲  ', color: 'red' },
+      { id: 'c2', title: '乙', content: '正文乙' },
+    ],
+  })
+  assert.equal(r.ok, true)
+  assert.deepEqual(commandsOf(r.store), [
+    { id: 'c1', title: '甲', content: '正文甲' },
+    { id: 'c2', title: '乙', content: '正文乙' },
+  ], '未知字段不得落库（避免脏数据扩散）')
+  assert.match(r.json, /"version":1/)
+})
+
+test('C45 非法整包一律拒绝：缺数组 / 坏条目 / 缺 id / id 重复 / 超上限', () => {
+  assert.equal(validateCommandStore(null).ok, false)
+  assert.equal(validateCommandStore({ commands: 'x' }).ok, false)
+  assert.equal(validateCommandStore({ commands: [null] }).ok, false)
+  assert.equal(validateCommandStore({ commands: [{ title: '甲', content: '正文' }] }).ok, false, '缺 id 必须拒绝')
+  assert.equal(validateCommandStore({ commands: [{ id: 'c', title: '', content: '正文' }] }).ok, false, '标题为空必须拒绝')
+  assert.equal(validateCommandStore({ commands: [{ id: 'c', title: '甲', content: '' }] }).ok, false, '正文为空必须拒绝')
+  assert.equal(validateCommandStore({ commands: [{ id: 'c', title: '甲', content: '正文' }, { id: 'c', title: '乙', content: '正文' }] }).ok, false, 'id 重复必须拒绝')
+  const tooMany = Array.from({ length: COMMAND_MAX_COUNT + 1 }, (_, i) => ({ id: 'c' + String(i), title: 'T', content: 'C' }))
+  assert.equal(validateCommandStore({ commands: tooMany }).ok, false, '超过防御上限必须拒绝')
+})
+
+test('C46 超长标题/正文必须拒绝（按叶子上限，闭区间边界放行）', () => {
+  const max = validateCommandStore({ commands: [{ id: 'c', title: 'T'.repeat(COMMAND_TITLE_MAX), content: 'C'.repeat(COMMAND_CONTENT_MAX) }] })
+  assert.equal(max.ok, true, '恰好等于上限必须放行（闭区间）')
+  assert.equal(validateCommandStore({ commands: [{ id: 'c', title: 'T'.repeat(COMMAND_TITLE_MAX + 1), content: 'C' }] }).ok, false)
+  assert.equal(validateCommandStore({ commands: [{ id: 'c', title: 'T', content: 'C'.repeat(COMMAND_CONTENT_MAX + 1) }] }).ok, false)
+})
+
+test('C47 校验与宽容解析分工：解析器容忍脏数据，校验器绝不修正（写盘只有一条合法路径）', () => {
+  const damagedRaw = JSON.stringify({ version: 1, commands: [{ id: 'c1', title: '甲', content: '正文' }, { id: 'c1', title: '重复', content: '正文' }] })
+  assert.equal(parseCommandStore(damagedRaw).damaged, true, '读路径容忍丢条并计数')
+  assert.equal(validateCommandStore(JSON.parse(damagedRaw)).ok, false, '写路径不得容忍重复 id')
 })

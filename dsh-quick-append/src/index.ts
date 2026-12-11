@@ -33,6 +33,7 @@ import {
 } from './lib/optimize.js'
 import { createTodoStore, resolveTodoRoot, TodoInputError } from './lib/todo-files.js'
 import { TODO_API_PATH } from './lib/todo-store.js'
+import { CommandInputError, createCommandStoreFile, resolveCommandRoot } from './lib/command-files.js'
 
 export const name = '@dsh-external/dsh-quick-append'
 // 铁律 3：访问 ctx.llm / ctx.attachments 前必须写入 inject。
@@ -92,6 +93,8 @@ function finishError(finish: { kind: string; failure?: { message?: string; code?
 export function apply(ctx: Context): void {
   const webServer = (ctx as any).webServer
   const todoStore = createTodoStore(resolveTodoRoot())
+  // 预存命令改宿主全局存储（2026-12：多设备同一份；客户端首次连上且文件不存在时上传旧数据做种子）。
+  const commandStore = createCommandStoreFile(resolveCommandRoot())
   ctx.effect(() => webServer.register({
     kind: 'prefix',
     path: TODO_API_PATH,
@@ -112,6 +115,23 @@ export function apply(ctx: Context): void {
           writeJson(res, 200, { ok: true, todos, skipped })
           return
         }
+        if (rel === '/commands' && req.method === 'GET') {
+          const detail = await commandStore.read()
+          writeJson(res, 200, {
+            ok: true,
+            exists: detail.exists,
+            store: detail.store,
+            damaged: detail.damaged,
+            dropped: detail.dropped,
+          })
+          return
+        }
+        if (rel === '/commands' && req.method === 'PUT') {
+          const body = await readJsonBody(req)
+          const store = await commandStore.write(body.store ?? body)
+          writeJson(res, 200, { ok: true, store })
+          return
+        }
         const match = /^\/todos\/([A-Za-z0-9-]{8,64})$/.exec(rel)
         if (match !== null && req.method === 'GET') {
           const detail = await todoStore.read(match[1])
@@ -125,7 +145,8 @@ export function apply(ctx: Context): void {
         writeJson(res, 404, { ok: false, error: 'not found' })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        writeJson(res, error instanceof TodoInputError ? 400 : 500, { ok: false, error: message })
+        const badInput = error instanceof TodoInputError || error instanceof CommandInputError
+        writeJson(res, badInput ? 400 : 500, { ok: false, error: message })
       }
     },
   }), '@dsh-external/dsh-quick-append: api')

@@ -188,19 +188,23 @@ test('K13 关闭弹窗对未保存变更必须先问：脏判定走叶子，提�
   assert.match(body, /setDiscardConfirm\(false\)/, '未脏时关闭必须复位确认态')
 })
 
-test('K14 持久化：落盘函数不许吞异常；先内存后落盘；另一个标签页改了要失效缓存', () => {
-  const body = bodyFrom('function commitCommandStore', '\n}')
-  assert.match(body, /localStorage\.setItem\(/, '落盘函数必须真的写 localStorage')
-  assert.ok(!/catch/.test(body), '落盘函数里不得有任何 catch —— 失败必须抛给调用方转成可见提示（禁止静默失败）')
+test('K14 持久化：写宿主 /commands（PUT）；先内存后落盘；失败必须抛给调用方；跨标签页从宿主重读', () => {
+  const body = bodyFrom('function persistCommandStore', '\n}')
+  assert.match(body, /commandUrlPath\('\/commands'\)/, '落盘必须走宿主 /commands 路由（2026-12 宿主全局化）')
+  assert.match(body, /method: 'PUT'/, '写入必须是 PUT')
+  assert.match(body, /return run/, '必须把失败原样向上抛（不得吞异常）')
   assert.match(raw, /commandWriteFailedText\(/, '失败必须用叶子文案提示用户')
   const save = bodyFrom('const saveCommandDraft = useCallback(', '\n  const requestDeleteCommand = useCallback(')
   const memAt = save.indexOf('cachedCommandStore =')
-  const diskAt = save.indexOf('commitCommandStore(')
+  const diskAt = save.indexOf('persistCommandStore(')
   assert.ok(memAt > 0 && diskAt > 0, '保存路径必须既有内存更新也有落盘')
-  assert.ok(memAt < diskAt, '顺序反了：必须先更新内存态再落盘，否则配额超限时这一笔编辑在本页也丢了')
-  assert.match(raw, /COMMAND_STORE_KEY/, '必须监听/读写叶子的键常量，不得自拼键名')
+  assert.ok(memAt < diskAt, '顺序反了：必须先更新内存态再落盘，否则宿主不可用时这一笔编辑在本页也丢了')
+  assert.match(raw, /hydrateCommandStore\(/, '首屏必须从宿主取回（并触发一次性迁移）')
+  assert.match(raw, /refreshCommandStoreFromHost\(/, '其它标签页/切回页面必须从宿主重读')
+  assert.match(raw, /commandUrlPath\('\/commands'\)/, '客户端不得手写 API 字面量')
+  assert.match(raw, /COMMAND_STORE_KEY/, '旧浏览器数据迁移仍必须走叶子键常量，不得自拼键名')
   assert.ok(!code.includes("'dsh-quick-append.commands'"), '代码里出现裸键名 —— 必须走叶子常量，避免两处漂移')
-  assert.match(raw, /cachedCommandStore = null/, '另一个标签页改了配置必须失效内存缓存')
+  assert.ok(!/localStorage\.setItem\(\s*COMMAND_STORE_KEY/.test(code), '不得再往 localStorage 写预存命令（已改宿主全局存储）')
 })
 
 // ── K15..K18 互斥/层级/键盘/回归 ────────────────────────────────────────

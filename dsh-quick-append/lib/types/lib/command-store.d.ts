@@ -21,7 +21,13 @@
  *    commands = commandsOf / onSelect = insertionText / onSave = validateCommandDraft + withCommand*
  *    / onDelete = withCommandRemoved。插槽组件自身 props 未变（向后兼容）。
  */
-/** 存储键：沿用 `dsh-quick-append.*` 命名空间（与追加文案的 presets/text 三键互不覆盖）。 */
+/**
+ * 旧版浏览器存储键（**仅用于一次性迁移**）。
+ *
+ * 2026-12-11 用户裁决：预存命令改为**宿主全局存储**（多设备同一份，不再随浏览器画像分裂）。
+ * 客户端首次连上宿主、且宿主还没有命令文件时，把本键里的数据作为种子上传；之后只读宿主。
+ * 键名与第三版保持一致，迁移读写都靠这个常量（不得自拼）。
+ */
 export declare const COMMAND_STORE_KEY = "dsh-quick-append.commands";
 export declare const COMMAND_STORE_VERSION = 1;
 /** 业务字段上限（需求 4.4：项目无统一约束时默认标题 ≤50、正文 ≤2000）。 */
@@ -153,6 +159,24 @@ export declare function emptyCommandStore(): CommandStore;
  */
 export declare function parseCommandStore(raw: unknown): CommandParseResult;
 export declare function serializeCommandStore(store: CommandStore): string;
+/** 单份存储的防御上限（远高于正常使用量；防止脏数据把整个面板拖垮）。 */
+export declare const COMMAND_MAX_COUNT = 500;
+export type CommandStoreValidation = {
+    readonly ok: true;
+    readonly store: CommandStore;
+    readonly json: string;
+} | {
+    readonly ok: false;
+    readonly error: string;
+};
+/**
+ * 写入前的**权威校验**（宿主 HTTP PUT 用；客户端只做同口径的提前提示）。
+ *
+ * 与 {@link parseCommandStore} 的区别：解析器"能读多少读多少"（历史脏数据不阻断面板），
+ * 而写入必须**整包合法**才能落盘 —— 否则用户会看到"保存成功"但下一次读回来少了条目。
+ * 逐条校验复用 {@link validateCommandDraft}（标题/正文非空 + 上限），id 必须非空且唯一。
+ */
+export declare function validateCommandStore(raw: unknown): CommandStoreValidation;
 /** 列表（不可变视图）：结构异常时降级为空数组（调用方在渲染路径上，绝不能抛）。 */
 export declare function commandsOf(store: unknown): readonly StoredCommand[];
 export declare function commandOf(store: unknown, id: unknown): StoredCommand | null;

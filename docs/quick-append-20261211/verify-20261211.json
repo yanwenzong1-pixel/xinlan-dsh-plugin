@@ -1,0 +1,143 @@
+{
+  "at": "2026-12-11T14:54:36.574Z",
+  "checks": [
+    {
+      "name": "A1 首次加载把本浏览器旧命令迁移到宿主（/commands exists=true 且逐字一致）",
+      "ok": false,
+      "detail": {
+        "status": 200,
+        "commands": [
+          "「保存系统存储点」",
+          "新增待办清单",
+          "签入GitHub",
+          "【槽位全局清理】",
+          "UI规范优化",
+          "任务线稿效果图",
+          "【接管待决策列表】"
+        ]
+      }
+    },
+    {
+      "name": "A2 迁移后菜单可见两条命令",
+      "ok": false,
+      "detail": {
+        "menuText": "预存\n待办\n增加待办\n「保存系统存储点」\n新增待办清单\n签入GitHub\n【槽位全局清理】\nUI规范优化\n任务线稿效果图\n【接管待决策列表】\n左键插入正文 · 右键录入/编辑\n管理"
+      }
+    },
+    {
+      "name": "B1 存为待办成功（POST 200，无 base64 报错）",
+      "ok": true,
+      "detail": {
+        "posts": [
+          {
+            "m": "POST",
+            "s": 200,
+            "body": "{\"ok\":true,\"todo\":{\"version\":1,\"id\":\"20261211-225444-9d8782c1\",\"createdAt\":\"2026-12-11T14:54:44.897Z\",\"title\":\"图片待办验收\",\""
+          },
+          {
+            "m": "GET",
+            "s": 200,
+            "body": "{\"ok\":true,\"todos\":[{\"version\":1,\"id\":\"20261211-225444-9d8782c1\",\"createdAt\":\"2026-12-11T14:54:44.897Z\",\"title\":\"图片待办验收\""
+          },
+          {
+            "m": "GET",
+            "s": 200,
+            "body": "{\"ok\":true,\"todos\":[{\"version\":1,\"id\":\"20261211-225444-9d8782c1\",\"createdAt\":\"2026-12-11T14:54:44.897Z\",\"title\":\"图片待办验收\""
+          },
+          {
+            "m": "GET",
+            "s": 200,
+            "body": "{\"ok\":true,\"todos\":[{\"version\":1,\"id\":\"20261211-225444-9d8782c1\",\"createdAt\":\"2026-12-11T14:54:44.897Z\",\"title\":\"图片待办验收\""
+          }
+        ]
+      }
+    },
+    {
+      "name": "B2 待办条目带 1 个图片附件（kind=image，字节数>0）",
+      "ok": true,
+      "detail": {
+        "todo": {
+          "id": "20261211-225444-9d8782c1",
+          "title": "图片待办验收",
+          "attachments": [
+            {
+              "name": "01-selftest-1x1.png",
+              "mediaType": "image/png",
+              "kind": "image",
+              "bytes": 70
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "B3 落盘附件字节与上传图片逐字一致（base64 roundtrip，证明 bug 已修）",
+      "ok": true,
+      "detail": {
+        "gotLen": 96,
+        "prefix": "iVBORw0KGgoAAAANSUhEUgAA"
+      }
+    },
+    {
+      "name": "B4 存完清空输入区（正文空、附件已摘）",
+      "ok": true,
+      "detail": {
+        "text": "\n",
+        "blobImgs": 0
+      }
+    },
+    {
+      "name": "C1 待办 Tab 列出刚保存的条目",
+      "ok": true,
+      "detail": {
+        "rows": 4
+      }
+    },
+    {
+      "name": "C2 取回后输入区恢复正文 + 图片",
+      "ok": true,
+      "detail": {
+        "text": "图片待办验收",
+        "blobImgs": 1
+      }
+    },
+    {
+      "name": "C3 取回成功后该条待办被消费（DELETE 200，列表里该 id 消失且总数 -1；其它历史待办不受影响）",
+      "ok": true,
+      "detail": {
+        "deletes": [
+          {
+            "status": 200
+          }
+        ],
+        "beforeCount": 4,
+        "afterCount": 3,
+        "testTodoGone": true
+      }
+    },
+    {
+      "name": "D1 全新浏览器（localStorage 无命令）也能看到宿主里的命令（跨端同一份）",
+      "ok": false,
+      "detail": {
+        "localB": null,
+        "menuB": "预存\n待办\n增加待办\n「保存系统存储点」\n新增待办清单\n签入GitHub\n【槽位全局清理】\nUI规范优化\n任务线稿效果图\n【接管待决策列表】\n左键插入正文 · 右键录入/编辑\n管理"
+      }
+    }
+  ],
+  "notes": [
+    {
+      "menuClosed": true
+    }
+  ],
+  "shots": [
+    "C:\\Users\\yan_w\\Documents\\Deepseek\\test\\docs\\quick-append-20261211\\A2-menu-migrated.png",
+    "C:\\Users\\yan_w\\Documents\\Deepseek\\test\\docs\\quick-append-20261211\\B4-todo-saved.png",
+    "C:\\Users\\yan_w\\Documents\\Deepseek\\test\\docs\\quick-append-20261211\\C3-restored.png",
+    "C:\\Users\\yan_w\\Documents\\Deepseek\\test\\docs\\quick-append-20261211\\D1-other-browser.png"
+  ],
+  "summary": {
+    "total": 10,
+    "pass": 7,
+    "fail": 3
+  }
+}
