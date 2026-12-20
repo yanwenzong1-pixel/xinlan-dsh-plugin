@@ -487,4 +487,4 @@ npm test                                         # node --test 全量（v0.3.0�
 
 - peerDependencies：`cordis`、`schemastery`、`@deepseek-ai/dsh-tools`、`@deepseek-ai/dsh-llm`、
   `@deepseek-ai/dsh-client-ui-slots`、`@deepseek-ai/dsh-client-ui-conversation`、`react`、`react-dom`。
-- 许可：`BSD-3-Clause`（`package.json`）。
+- 许可：MIT + No-Claude 限制（自定义许可，非标准 MIT/非 OSI 开源；全文见仓库根 [LICENSE](../LICENSE)；`package.json` 为 `SEE LICENSE IN LICENSE`）。

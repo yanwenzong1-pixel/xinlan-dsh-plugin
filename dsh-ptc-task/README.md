@@ -169,4 +169,4 @@ npm test                                       # node --test "test/*.test.mjs"
 
 - peerDependencies：来自宿主/checkout 的 `cordis`、`schemastery`、`@deepseek-ai/dsh-tools`（构建时以 junction 提供）。
 - 运行时要求：Node.js ≥ 20（`engines`）；宿主需装配 `tools`、`agents`、`timer` 三个服务。
-- 许可：`BSD-3-Clause`（`package.json`）。
+- 许可：MIT + No-Claude 限制（自定义许可，非标准 MIT/非 OSI 开源；全文见仓库根 [LICENSE](../LICENSE)；`package.json` 为 `SEE LICENSE IN LICENSE`）。

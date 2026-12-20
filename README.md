@@ -2,7 +2,7 @@
 
 **给 DeepSeek Harness（DSH）插上更多接口 —— 4 个开箱即用的插件 + 1 套全自动派发工作流规格包，clone 完不用构建就能装。**
 
-[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT%20%2B%20No--Claude-orange.svg)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.2.1--rc.2-4f46e5.svg)](#环境要求)
 [![无需构建](https://img.shields.io/badge/install-no%20build%20required-brightgreen.svg)](#快速上手约-1-分钟)
 
@@ -219,7 +219,13 @@ npm test          # node --test
 
 ## 许可
 
-BSD-3-Clause，见 [LICENSE](LICENSE)。四个插件的 `package.json` 同样声明 `license: BSD-3-Clause`。
+本项目采用 **MIT + No-Claude 限制**（MIT + No-Claude，自定义许可，**不是**标准 MIT，也不是 OSI 认可的开源许可），全文见 [LICENSE](LICENSE)：
+
+- 对未被下述限制排除的使用者，授予标准 MIT 权限（使用、复制、修改、合并、发布、分发、再许可、销售）。
+- **No-Claude 限制**：Anthropic PBC 及其关联方，以及任何通过 Claude、Claude Code 或 Anthropic PBC 提供的其它 AI 模型/助手/代理/服务使用本项目的行为（含训练、微调、评测、代码生成、摄入与自动化访问）一律不获授权、明确禁止；与 MIT 授权冲突时以该限制为准。
+- 各插件 `package.json` 的 `license` 字段为 `SEE LICENSE IN LICENSE`（自定义许可没有 SPDX 标识）。
+- 第三方子目录保留各自许可：`awesome-dsh-plugin/` 为 CC0-1.0，`ponytail-main/` 为 MIT（上游作者）。
+- 说明：本许可自 2026-12-21 的提交起生效；此前版本仍按 BSD-3-Clause 发布，已依 BSD-3-Clause 获得的授权不因本次变更而撤销。
 
 
 

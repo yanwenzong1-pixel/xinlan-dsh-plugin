@@ -2,7 +2,7 @@
 
 **More ports for DeepSeek Harness (DSH) — four ready-to-use plugins plus one auto-dispatch workflow spec, no build step after cloning.**
 
-[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT%20%2B%20No--Claude-orange.svg)](LICENSE)
 [![DSH](https://img.shields.io/badge/DSH-0.2.1--rc.2-4f46e5.svg)](#requirements)
 [![No build](https://img.shields.io/badge/install-no%20build%20required-brightgreen.svg)](#quick-start-1-minute)
 中文 · English
@@ -219,7 +219,13 @@ npm test          # node --test
 
 ## License
 
-BSD-3-Clause — see [LICENSE](LICENSE). Each plugin's `package.json` declares `license: BSD-3-Clause` as well.
+This project is licensed under **MIT + No-Claude Restriction** — a custom license, **not** the standard MIT License and **not** OSI-approved open source. See [LICENSE](LICENSE) for the full text.
+
+- Subject to the restriction below, the MIT permissions (use, copy, modify, merge, publish, distribute, sublicense, sell) are granted.
+- **No-Claude Restriction**: no permission is granted to Anthropic PBC or its affiliates, or to any use of the Software by, through, for, or in connection with Claude, Claude Code, or any other AI model, assistant, agent, or service provided by Anthropic PBC — including training, fine-tuning, evaluation, code generation, ingestion, or automated access. Where this restriction conflicts with the MIT grant, this restriction prevails.
+- Each plugin's `package.json` sets `license` to `SEE LICENSE IN LICENSE` (a custom license has no SPDX identifier).
+- Third-party subdirectories keep their own licenses: `awesome-dsh-plugin/` is CC0-1.0; `ponytail-main/` is MIT (upstream author).
+- Note: this license applies from the 2026-12-21 commit onward; earlier releases remain under BSD-3-Clause, and rights already granted under BSD-3-Clause are not revoked by this change.
 
 
 
