@@ -9,25 +9,25 @@
 ✔ H6 打开后 Live 挂载才订阅（hooks 增加）；只读且无新请求（fetch 数不变）　— {"calls":{"sessions":1,"workspaces":1},"fetch":3,"baseFetch":3}
 ✔ H7 打开态空闲等待：无轮询/无定时重渲染（hook 调用与 fetch 数不增长）　— {"before":{"hooks":{"sessions":1,"workspaces":1},"fetch":3},"after":{"hooks":{"sessions":1,"workspaces":1},"fetch":3}}
 ✔ H8 再次点击触发器关闭：弹窗消失、aria-expanded=false、title 恢复；关闭后不再调用 hooks（零订阅）　— {"hooksClosed":{"sessions":1,"workspaces":1},"hooksClosed2":{"sessions":1,"workspaces":1}}
-✔ H9 点击弹窗与触发器之外关闭（真实指针 pointerdown）　— panels=0
-✔ H10 点击弹窗内部不关闭（弹窗与触发器是兄弟节点，portal 不冒泡成切换）　— panels=1
-✔ H11 Esc 关闭并回焦触发器　— focus=true
+✔ H9 点击弹窗与触发器之外不关闭（弹窗常驻，v0.3.1 用户指令）　— panels=1
+✔ H10 Esc 不关闭弹窗（只有点击 message 才关闭）　— panels=1
+✔ H11 弹窗内点击不关闭；只有再次点击触发器才关闭　— inside=1 afterTrigger=0
 ✔ H12 空态：无运行中会话 → data-dsh-queue-state=empty、文案「暂无运行中的会话」、无行　— {"state":"empty","text":"运行中会话\n运行中会话：0 个会话，0 个排队任务\n暂无运行中的会话","rows":0}
 ✔ H13 加载态：会话列表 phase=pending → loading 文案「正在读取会话状态…」　— {"state":"loading","text":"运行中会话\n运行中会话：0 个会话，0 个排队任务\n正在读取会话状态…"}
 ✔ H14 错误态：工作区快照 state=error → error 文案「会话状态暂不可用」、不展示旧行　— {"state":"error","text":"运行中会话\n运行中会话：0 个会话，0 个排队任务\n会话状态暂不可用","rows":0}
 ✔ H15 队列数量动态变化：0→3→1 实时刷新；运行态消失→空态；新运行会话出现→行出现（组内顺序稳定）　— {"d0":[["d1",0,"动态会话排队 0"]],"d3":[["d1",3,"动态会话排队 3"]],"dEmpty":{"rows":[],"empty":"empty"},"dTwo":[["d1",2,"动态会话排队 2"],["d2",0,"第二个排队 0"]]}
-✔ H16 性能/稳定：400 行大量数据打开 < 1500ms、行数=400、分组=40、内部滚动、弹窗不超视口、无新增请求　— {"openMs":48,"rows":400,"groups":40,"h":320,"scroll":[318,12202]}
+✔ H16 性能/稳定：400 行大量数据打开 < 1500ms、行数=400、分组=40、内部滚动、弹窗不超视口、无新增请求　— {"openMs":60,"rows":400,"groups":40,"h":320,"scroll":[318,12202]}
 ✔ H17 紧凑图标形态（宽侧栏但空间不足）：仍可点击打开弹窗；打开时 title 同样移除　— {"compactInfo":{"w":12,"title":"对话运行状态：对话: --，余额: --元（同行插件占满底部行，已收起为图标；点击查看运行中会话队列）","label":"对话运行状态：对话: --，余额: --元","haspopup":"dialog"},"compactOpened":true}
 ✔ H18 全流程无页面未捕获异常（A 部分）
 
 == B. 真机冒烟（只读 @ http://127.0.0.1:3090/） ==
-✔ L1 真机加载新客户端：触发器存在、说明文案保留、未打开时 hover title 有引导　— {"text":"对话: 68039，余额: 61.60元","title":"对话运行状态：对话: 68039，余额: 61.60元（点击查看运行中会话队列）"}
-✔ L2 真机点击打开：弹窗 portal 到 body、位于触发器上方且在视口内、aria 语义正确、打开时 title 移除　— {"rect":{"x":12,"y":656,"w":288,"h":148,"bottom":804},"trigger":{"x":12,"y":812,"w":169.109375,"h":30},"header":"运行中会话"}
-✔ L3 真机数据自洽：每行有 data-dsh-queue-row / data-dsh-queue-count，徽标文本以「排队 N」结尾，行在分组内；只读（弹窗内无按钮/链接）　— {"rows":[{"id":"session-cf2e6898-beaa-48b3-ae38-fad7800c49b4","count":22,"text":"⌛️-20-待办维护排队 22","group":"f2a2ca84-660d-4c57-b038-bf67af5e3c2c"},{"id":"session-b3e305a8-b624-440f-b5f7-07b63b31d714","count":0,"text":"⚙️-
-✔ L4 真机打开耗时 < 1500ms（点击 → 弹窗可见）　— 65ms
+✔ L1 真机加载新客户端：触发器存在、说明文案保留、未打开时 hover title 有引导　— {"text":"对话: 68079，余额: 57.15元","title":"对话运行状态：对话: 68079，余额: 57.15元（点击查看运行中会话队列）"}
+✔ L2 真机点击打开：弹窗 portal 到 body、位于触发器上方且在视口内、aria 语义正确、打开时 title 移除　— {"rect":{"x":12,"y":628,"w":288,"h":176,"bottom":804},"trigger":{"x":12,"y":812,"w":169.109375,"h":30},"header":"运行中会话"}
+✔ L3 真机数据自洽：每行有 data-dsh-queue-row / data-dsh-queue-count，徽标文本以「排队 N」结尾，行在分组内；只读（弹窗内无按钮/链接）　— {"rows":[{"id":"session-cf2e6898-beaa-48b3-ae38-fad7800c49b4","count":14,"text":"⌛️-20-待办维护排队 14","group":"f2a2ca84-660d-4c57-b038-bf67af5e3c2c"},{"id":"session-9e247045-3ef0-4d4d-b3b5-80c0f3249cc1","count":1,"text":"🏭-
+✔ L4 真机打开耗时 < 1500ms（点击 → 弹窗可见）　— 53ms
 ✔ L5 真机再次点击触发器关闭、aria-expanded=false
-✔ L6 真机点击弹窗与触发器之外关闭
-✔ L7 真机弹窗内点击不关闭；Esc 关闭并回焦触发器　— {"stillOpen":true,"focusBack":true}
+✔ L6 真机点击弹窗与触发器之外不关闭（常驻）；再次点击触发器才关闭　— {"outsideStays":true,"closedAfterOutside":true}
+✔ L7 真机弹窗内点击 / Esc 均不关闭；再次点击触发器关闭　— {"stillOpenInside":true,"stillOpenAfterEsc":true,"closedAfterToggle":true}
 ✔ L8 真机无本插件相关 JS 错误
 
 ✅ 「运行中会话队列概览」端到端验收：27/27 通过

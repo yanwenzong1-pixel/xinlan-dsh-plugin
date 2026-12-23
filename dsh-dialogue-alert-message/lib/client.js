@@ -204,6 +204,8 @@ window.__ModuleLoader__.load({
 		* v0.3.0「运行中会话队列概览」：点击宽态这一行（全文或紧凑图标）打开小弹窗，
 		* 只读列出各工作区下正在运行的会话及排队任务数（useSessions/useWorkspaces 的既有快照，
 		* 折叠在零依赖叶子 queue-overview.ts；弹窗只在打开时挂载 ⇒ 关闭时零订阅、零渲染、零拉取）。
+		* v0.3.1 交互（用户指令 2026-12-23）：**只有点击 message（触发器）才打开/关闭**；点击其它任何位置
+		* 不关闭（弹窗常驻）；Esc 也不关闭；仅当状态栏切到窄轨（触发器消失）时自动关闭。
 		* 窄轨（wide=false）仍是「展开侧边栏」按钮，行为不变。
 		*/
 		let connectionService;
@@ -286,11 +288,11 @@ window.__ModuleLoader__.load({
 		const QUEUE_OVERVIEW_MARGIN = 8;
 		const QUEUE_OVERVIEW_MIN_ABOVE = 160;
 		/**
-		* 弹窗壳体（portal 到 body，避免被侧栏/底部行裁剪）：定位、外部点击、Esc、resize 重算。
+		* 弹窗壳体（portal 到 body，避免被侧栏/底部行裁剪）：定位与 resize/scroll 重算。
+		* v0.3.1 起不注册任何 document 级「点击外部/Esc 关闭」监听：弹窗常驻，只有触发器点击能开关它。
 		* 自身只读 `overview` 与 refs；不订阅快照、不发请求。
 		*/
-		function QueueOverviewSurface({ overview, anchorRef, onClose }) {
-			const panelRef = (0, react.useRef)(null);
+		function QueueOverviewSurface({ overview, anchorRef }) {
 			const [position, setPosition] = (0, react.useState)(null);
 			(0, react.useLayoutEffect)(() => {
 				const update = () => {
@@ -326,32 +328,6 @@ window.__ModuleLoader__.load({
 					window.removeEventListener("scroll", update, true);
 				};
 			}, [anchorRef]);
-			(0, react.useEffect)(() => {
-				const onPointerDown = (event) => {
-					const target = event.target;
-					if (target === null) return;
-					if (panelRef.current?.contains(target) === true) return;
-					if (anchorRef.current?.contains(target) === true) return;
-					onClose();
-				};
-				document.addEventListener("pointerdown", onPointerDown, true);
-				return () => {
-					document.removeEventListener("pointerdown", onPointerDown, true);
-				};
-			}, [anchorRef, onClose]);
-			(0, react.useEffect)(() => {
-				const onKeyDown = (event) => {
-					if (event.key === "Escape") {
-						event.preventDefault();
-						event.stopPropagation();
-						onClose(true);
-					}
-				};
-				document.addEventListener("keydown", onKeyDown, true);
-				return () => {
-					document.removeEventListener("keydown", onKeyDown, true);
-				};
-			}, [onClose]);
 			const stateStyle = {
 				padding: "10px 8px",
 				color: "var(--dsw-alias-label-secondary, #9AA3B2)",
@@ -417,7 +393,6 @@ window.__ModuleLoader__.load({
 				whiteSpace: "nowrap"
 			} }, queuedTextOf(session.queued)))))));
 			return (0, react_dom.createPortal)((0, react.createElement)("div", {
-				ref: panelRef,
 				id: QUEUE_OVERVIEW_ID,
 				role: "dialog",
 				"aria-label": "运行中会话队列概览",
@@ -470,7 +445,7 @@ window.__ModuleLoader__.load({
 		}
 		/** 订阅版：仅在弹窗打开时挂载，从 DSH 全局标准 props 的 hooks 读两个既有快照。 */
 		function QueueOverviewLive(props) {
-			const { anchorRef, onClose } = props;
+			const { anchorRef } = props;
 			const useSessions = props.useSessions;
 			const useWorkspaces = props.useWorkspaces;
 			const sessions = useSessions((state) => state);
@@ -480,17 +455,15 @@ window.__ModuleLoader__.load({
 					sessions,
 					workspaces
 				}), [sessions, workspaces]),
-				anchorRef,
-				onClose
+				anchorRef
 			});
 		}
 		/** 守卫：非 DSH 测试壳缺少 hooks 时落 error 态（不崩），不改变 DSH 正常路径。 */
 		function QueueOverviewPopover(props) {
-			const { anchorRef, onClose, useSessions, useWorkspaces } = props;
+			const { anchorRef, useSessions, useWorkspaces } = props;
 			if (!(typeof useSessions === "function" && typeof useWorkspaces === "function")) return (0, react.createElement)(QueueOverviewSurface, {
 				overview: buildQueueOverview({}),
-				anchorRef,
-				onClose
+				anchorRef
 			});
 			return (0, react.createElement)(QueueOverviewLive, props);
 		}
@@ -615,10 +588,6 @@ window.__ModuleLoader__.load({
 			const measureRef = (0, react.useRef)(null);
 			const [compact, setCompact] = (0, react.useState)(false);
 			const text = statusTextOf(usage);
-			const closeOverview = (0, react.useCallback)((restoreFocus) => {
-				setOverviewOpen(false);
-				if (restoreFocus === true) rootRef.current?.focus();
-			}, []);
 			(0, react.useEffect)(() => {
 				if (!wide) setOverviewOpen(false);
 			}, [wide]);
@@ -668,7 +637,6 @@ window.__ModuleLoader__.load({
 			}, [wide, text]);
 			const overviewLayer = overviewOpen ? (0, react.createElement)(QueueOverviewPopover, {
 				anchorRef: rootRef,
-				onClose: closeOverview,
 				useSessions,
 				useWorkspaces
 			}) : null;

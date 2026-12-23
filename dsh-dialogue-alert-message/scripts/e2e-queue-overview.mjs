@@ -6,14 +6,14 @@
  *   A. 确定性组件 E2E（总是运行；无宿主依赖）：
  *      用真实 Chromium + 真实 React 18 UMD + **真实构建产物 `lib/client.js`** 挂载插件组件，
  *      注入受控的 `useSessions`/`useWorkspaces` 快照（与 DSH 全局标准 props 同形），覆盖
- *      打开 / 再次点击关闭 / 点击外部关闭 / 弹窗内点击不关闭 / Esc 关闭并回焦 /
- *      空态 / 加载态 / 错误态 / 队列数量动态变化 / 大量数据性能 / 关闭态零订阅与零请求 /
+ *      打开 / 再次点击关闭 / 点击外部与 Esc 不关闭（弹窗常驻，v0.3.1 用户指令）/ 弹窗内点击不关闭 /
+ *      只有触发器点击能开关 / 空态 / 加载态 / 错误态 / 队列数量动态变化 / 大量数据性能 / 关闭态零订阅与零请求 /
  *      位置、层级、单行不折行、触发器 hover title 抑制、紧凑图标触发器。
  *      —— 空态与「队列数量变化」在真实宿主上无法在不打扰用户运行中会话的前提下构造，
  *         所以这里用同形快照确定性验证；真实集成另见下方 B。
  *   B. 真机冒烟（传 --live 或设置 DSH_AUTH_HELPER 时运行）：
  *      在 dev 3090 的真实界面上只读验证：触发器存在、点击打开、再点关闭、点外关闭、
- *      Esc 关闭并回焦、弹窗挂在 body、位于触发器上方且在视口内、行与排队徽标自洽、无控制台报错。
+ *      点击外部/Esc 不关闭、再次点击触发器关闭、弹窗挂在 body、位于触发器上方且在视口内、行与排队徽标自洽、无控制台报错。
  *      不点击会话/不发送消息/不写任何宿主数据。
  *
  * 环境变量（外部依赖一律走 env，不写死本机路径）：
@@ -264,27 +264,28 @@ async function runHarness(browser) {
     hooksAfterClose2.sessions === idleAfter.hooks.sessions,
     JSON.stringify({ hooksClosed: hooksAfterClose, hooksClosed2: hooksAfterClose2 }))
 
-  // 点击外部关闭（真实指针）
+  // 打开 → 点击外部 / Esc / 弹窗内部：一律不关闭（v0.3.1 常驻）；只有再次点击触发器才关闭
   await trigger.click()
   await panel.waitFor({ state: 'visible', timeout: 3000 })
   await page.mouse.click(900, 280)
   await page.waitForTimeout(300)
-  check('H9 点击弹窗与触发器之外关闭（真实指针 pointerdown）', (await panel.count()) === 0, `panels=${await panel.count()}`)
+  const afterOutsideClick = await panel.count()
+  check('H9 点击弹窗与触发器之外不关闭（弹窗常驻，v0.3.1 用户指令）', afterOutsideClick === 1, `panels=${afterOutsideClick}`)
 
-  // 点击弹窗内部不关闭
-  await trigger.click()
-  await panel.waitFor({ state: 'visible', timeout: 3000 })
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  const afterEsc = await panel.count()
+  check('H10 Esc 不关闭弹窗（只有点击 message 才关闭）', afterEsc === 1, `panels=${afterEsc}`)
+
   const box = await panel.boundingBox()
   await page.mouse.click(box.x + Math.min(24, box.width / 2), box.y + Math.min(14, box.height / 2))
   await page.waitForTimeout(250)
   const stillOpenAfterInside = await panel.count()
-  check('H10 点击弹窗内部不关闭（弹窗与触发器是兄弟节点，portal 不冒泡成切换）', stillOpenAfterInside === 1, `panels=${stillOpenAfterInside}`)
-
-  // Esc 关闭并回焦触发器
-  await page.keyboard.press('Escape')
+  await trigger.click()
   await page.waitForTimeout(300)
-  const focusAfterEsc = await page.evaluate(() => document.activeElement === document.querySelector('[data-dsh-queue-overview-trigger]'))
-  check('H11 Esc 关闭并回焦触发器', (await panel.count()) === 0 && focusAfterEsc === true, `focus=${focusAfterEsc}`)
+  const closedByTrigger = await panel.count()
+  check('H11 弹窗内点击不关闭；只有再次点击触发器才关闭', stillOpenAfterInside === 1 && closedByTrigger === 0,
+    `inside=${stillOpenAfterInside} afterTrigger=${closedByTrigger}`)
 
   // 空态
   await page.evaluate(({ sessions, workspaces }) => window.__harness.setData(sessions, workspaces), {
@@ -377,10 +378,8 @@ async function runHarness(browser) {
     }
     big.workspaces.items.push({ workspaceId: `ws-${w}`, title: `工作区 ${w}`, path: `/big/${w}`, sessionIds: ids })
   }
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('Escape')
-  await page.waitForTimeout(250)
-  if ((await panel.count()) > 0) await page.keyboard.press('Escape')
+  // 关闭弹窗（v0.3.1：只有触发器可关；Esc 不关闭）
+  if ((await panel.count()) > 0) { await trigger.click(); await page.waitForTimeout(250) }
   await page.waitForTimeout(200)
   await page.evaluate(({ sessions, workspaces }) => window.__harness.setData(sessions, workspaces), big)
   await page.waitForTimeout(200)
@@ -408,7 +407,7 @@ async function runHarness(browser) {
     (await page.evaluate(() => window.__fetchCount)) === baseFetch,
     JSON.stringify({ openMs, rows: bigInfo.rows, groups: bigInfo.groups, h: bigInfo.rect.h, scroll: [bigInfo.clientHeight, bigInfo.scrollHeight] }))
   await page.screenshot({ path: join(docsDir, 'harness-large-400.png') })
-  await page.keyboard.press('Escape')
+  await trigger.click()
   await page.waitForTimeout(250)
 
   // 紧凑图标触发器（宽侧栏但同行占满）：点击同样打开
@@ -421,7 +420,7 @@ async function runHarness(browser) {
   await trigger.click()
   await panel.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {})
   const compactOpened = (await panel.count()) === 1
-  await page.keyboard.press('Escape')
+  await trigger.click()
   await page.waitForTimeout(200)
   check('H17 紧凑图标形态（宽侧栏但空间不足）：仍可点击打开弹窗；打开时 title 同样移除',
     compactInfo.w === 12 && compactOpened && compactInfo.haspopup === 'dialog' && compactInfo.title?.includes('点击查看运行中会话队列'),
@@ -496,24 +495,32 @@ async function runLive(browser) {
   await page.waitForTimeout(350)
   const toggleClosed = (await panel.count()) === 0 && (await trigger.getAttribute('aria-expanded')) === 'false'
   check('L5 真机再次点击触发器关闭、aria-expanded=false', toggleClosed)
-  // 打开→点外部→关闭
+  // 打开→点外部：不关闭（v0.3.1 常驻）；只有再次点击触发器才关闭
   await trigger.click()
   await panel.waitFor({ state: 'visible', timeout: 5000 })
   await page.mouse.click(Math.min(900, 1400 - 80), 240)
   await page.waitForTimeout(350)
-  check('L6 真机点击弹窗与触发器之外关闭', (await panel.count()) === 0)
-  // 打开→弹窗内点击不关闭→Esc 关闭并回焦
+  const outsideStays = (await panel.count()) === 1
+  await trigger.click()
+  await page.waitForTimeout(300)
+  const closedAfterOutside = (await panel.count()) === 0
+  check('L6 真机点击弹窗与触发器之外不关闭（常驻）；再次点击触发器才关闭', outsideStays && closedAfterOutside,
+    JSON.stringify({ outsideStays, closedAfterOutside }))
+  // 打开→弹窗内点击 / Esc：均不关闭；再次点击触发器关闭
   await trigger.click()
   await panel.waitFor({ state: 'visible', timeout: 5000 })
   const box = await panel.boundingBox()
   await page.mouse.click(box.x + Math.min(24, box.width / 2), box.y + Math.min(14, box.height / 2))
   await page.waitForTimeout(250)
-  const stillOpen = (await panel.count()) === 1
+  const stillOpenInside = (await panel.count()) === 1
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
-  const focusBack = await page.evaluate(() => document.activeElement === document.querySelector('[data-dsh-queue-overview-trigger]'))
-  check('L7 真机弹窗内点击不关闭；Esc 关闭并回焦触发器', stillOpen && (await panel.count()) === 0 && focusBack === true,
-    JSON.stringify({ stillOpen, focusBack }))
+  const stillOpenAfterEsc = (await panel.count()) === 1
+  await trigger.click()
+  await page.waitForTimeout(300)
+  const closedAfterToggle = (await panel.count()) === 0
+  check('L7 真机弹窗内点击 / Esc 均不关闭；再次点击触发器关闭', stillOpenInside && stillOpenAfterEsc && closedAfterToggle,
+    JSON.stringify({ stillOpenInside, stillOpenAfterEsc, closedAfterToggle }))
   const mine = errors.filter((x) => /dsh-dialogue-alert-message|queue-overview|Uncaught|TypeError|ReferenceError/i.test(x))
   check('L8 真机无本插件相关 JS 错误', mine.length === 0, mine.slice(0, 2).join(' | '))
   await ctx.close()

@@ -95,18 +95,26 @@ test('W4 触发器无障碍与 hover 策略：aria-expanded/haspopup/controls；
   assert.match(barBody, /'aria-label':\s*`对话运行状态：\$\{text\}`/, 'compact trigger must keep its aria-label')
 })
 
-test('W5 弹窗交互：弹窗外 pointerdown 关闭、弹窗内/触发器上的 pointerdown 不关闭；Esc 关闭并回焦', () => {
+test('W5 弹窗交互（v0.3.1）：只有点击触发器能开关；不注册外部点击/Esc 关闭监听（弹窗常驻）', () => {
   assert.match(surfaceBody, /createPortal\(/, 'popover must be portaled (cannot be clipped by the sidebar)')
   assert.match(surfaceBody, /document\.body/, 'portal target must be document.body')
-  assert.match(surfaceBody, /document\.addEventListener\('pointerdown'/, 'outside click must listen on pointerdown')
-  assert.match(surfaceBody, /document\.removeEventListener\('pointerdown'/, 'outside listener must be removed on unmount')
-  assert.match(surfaceBody, /panelRef\.current\?\.contains\(/, 'clicks inside the popover must not close it')
-  assert.match(surfaceBody, /anchorRef\.current\?\.contains\(/, 'clicks on the trigger must be left to the click toggle (not double-close)')
-  assert.match(surfaceBody, /document\.addEventListener\('keydown'/, 'Esc must be handled')
-  assert.match(surfaceBody, /document\.removeEventListener\('keydown'/, 'Esc listener must be removed on unmount')
-  assert.match(surfaceBody, /event\.key === 'Escape'/, 'must close on Escape')
-  assert.match(surfaceBody, /onClose\(true\)/, 'Escape must ask the owner to restore focus to the trigger')
-  assert.match(barBody, /focus\(\)/, 'owner must return focus to the trigger')
+  // 用户 2026-12-23 指令：只有点击 message 可以打开和关闭；点其它位置不能关闭（常驻），Esc 也不再关闭。
+  for (const body of [surfaceBody, liveBody, popoverBody]) {
+    for (const forbidden of [
+      "addEventListener('pointerdown'", "addEventListener('mousedown'", "addEventListener('click'", "addEventListener('keydown'",
+      'onClose', 'Escape', 'focus()',
+    ]) {
+      assert.ok(!body.includes(forbidden), `v0.3.1: popover must not close on outside click / Esc — found ${forbidden}`)
+    }
+  }
+  // 触发器是唯一开关：setOverviewOpen 只允许 useState 初值、窄轨被动关闭（false）与两处点击 toggle。
+  const toggleCount = [...barBody.matchAll(/setOverviewOpen\(\(prev\) => !prev\)/g)].length
+  const nonToggleCalls = [...barBody.matchAll(/setOverviewOpen\((?!\(prev\) => !prev\))([^)]+)\)/g)].map((m) => m[1].trim())
+  assert.equal(toggleCount, 2, 'both trigger variants (full + compact) must toggle on click')
+  assert.deepEqual(nonToggleCalls, ['false'], 'the only non-toggle close is the narrow-rail auto close (trigger disappears)')
+  assert.match(barBody, /if \(!wide\) setOverviewOpen\(false\)/, 'leaving wide layout must close the popover')
+  assert.match(barBody, /setOverviewOpen\(\(prev\) => !prev\)/, 'clicking the trigger must toggle')
+  assert.ok(!/document\.addEventListener\(/.test(barBody), 'trigger/owner must not install document-level close listeners')
 })
 
 test('W6 弹窗只读且低开销：新组件不发请求/不轮询/不写会话；位置自适应但不常驻', () => {
@@ -166,7 +174,7 @@ test('W8 弹窗内容：分组 / 行 / 排队徽标 / 空态 / 加载态 / 错�
 
 test('W9 构建产物：新交互真的进了浏览器加载的那份 client.js', () => {
   assert.ok(rawBundle.length > 0, `missing ${bundlePath} — run npm run build:client first`)
-  for (const text of ['运行中会话', '正在读取会话状态…', '会话状态暂不可用', '暂无运行中的会话', '排队 ', 'data-dsh-queue-row', 'aria-haspopup', 'Escape']) {
+  for (const text of ['运行中会话', '正在读取会话状态…', '会话状态暂不可用', '暂无运行中的会话', '排队 ', 'data-dsh-queue-row', 'aria-haspopup', 'data-dsh-queue-overview']) {
     assert.ok(rawBundle.includes(text), `bundle missing ${JSON.stringify(text)} — rebuild client`)
   }
   assert.match(rawBundle, /require\("react-dom"\)/, 'portal requires the platform react-dom (should stay external, not bundled)')

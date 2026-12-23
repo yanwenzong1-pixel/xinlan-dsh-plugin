@@ -5,7 +5,7 @@
 报警走本插件**自包含**通道（宿主内部队列 `/api/alarm` → 本插件客户端 WebAudio 发声 + ack），
 **不与其他任何插件交互**。
 
-- 当前版本：`0.3.0`（`package.json`；2026-12-23 新增「运行中会话队列概览」只读小弹窗；2026-10-25 修「http 换长链后余额数字消失」：宿主 isolate fiber 下直读未 inject 的 typertGateway 抛错被 apply 吞掉，Web API/余额定时器未注册）
+- 当前版本：`0.3.1`（`package.json`；2026-12-23 新增「运行中会话队列概览」只读小弹窗 + 交互常驻调整：只有点击状态栏开关，点外部/Esc 不关闭；2026-10-25 修「http 换长链后余额数字消失」：宿主 isolate fiber 下直读未 inject 的 typertGateway 抛错被 apply 吞掉，Web API/余额定时器未注册）
 - 形态：宿主半 `src/index.ts` + 客户端半 `src/client/index.ts`（插槽 `sidebar.footer.action`，`order: 10`）
 - 配套文件：`SPEC.md`（设计说明）、`integration-check.mjs`（宿主全链路检查）
 - 客户端注入：`['slots', 'connection']`（`src/client/index.ts:41`）；v0.3.0 弹窗另用全局标准 props `useSessions` / `useWorkspaces`（不是 inject 服务，不新增包依赖）
@@ -77,8 +77,8 @@
 > 用户参考图：点击侧栏底部「对话: N，余额: Y.YY元」这一行，弹出「监控小弹窗」。
 
 - **触发**：宽态状态栏（全文，或空间不足时的紧凑图标）是 `<button>`——点击 / Enter / Space 打开弹窗，再次点击关闭；
-  点弹窗与触发器之外任意区域（`pointerdown`）关闭；`Esc` 关闭并把焦点还给触发器；状态栏切到窄轨自动关闭且不自动重开。
-  窄轨（`wide=false`）的图标按钮仍只负责「展开侧边栏」，行为不变。
+  **这是唯一开关（v0.3.1 用户指令）**：点击弹窗与触发器之外的任何位置、按 `Esc` 都**不关闭**（弹窗常驻）；
+  只有状态栏切到窄轨（触发器消失）才自动关闭、且回到宽态不自动重开。窄轨（`wide=false`）的图标按钮仍只负责「展开侧边栏」，行为不变。
 - **内容**：按工作区分组列出**所有工作区 `sessionIds` 里 `running === true`** 的会话；每行 = 会话名 + `排队 {N}`
   （`N = inbox['next-turn'].length`；`next-step` 是本轮内注入输入，不计）。空态「暂无运行中的会话」、
   加载态「正在读取会话状态…」、错误态「会话状态暂不可用」。弹窗**只读**：没有可点击的行/按钮，不写队列、不控制会话。
@@ -87,13 +87,13 @@
   会话运行态与 `inbox` 投影都是 DSH 既有快照/control stream 的既有推送。折叠口径写在零依赖叶子
   `src/lib/queue-overview.ts` 的 `buildQueueOverview`（8 例单测），客户端不另抄一份。
 - **性能与资源**：弹窗组件只在打开时挂载 ⇒ 关闭态**零订阅**（不调用 `useSessions`/`useWorkspaces`）、零弹窗 DOM、零监听、零请求；
-  打开态只有两个既有 hook + `useMemo` 折叠，无轮询/定时器；仅渲染运行中会话行。400 行 / 40 工作区打开实测约 48ms；
+  打开态只有两个既有 hook + `useMemo` 折叠，无轮询/定时器；仅渲染运行中会话行。400 行 / 40 工作区打开实测约 60ms；
   2000 个会话成员的纯折叠约 11ms。弹窗 `position: fixed` portal 到 `body`（不被侧栏裁剪）、宽 288px、最大高 320px 内部滚动、
   默认在触发器上方 8px、`z-index: 300`；样式全部走 DSH 主题 token（Shadcn/Tailwind 风格的极简面/细边/胶囊徽标）。
 - **hover 策略**：关闭时保留原有原生 `title` 悬浮提示并追加「点击查看运行中会话队列」；打开时移除 `title`，避免原生 tooltip 与弹窗同时出现；
   不新增自定义 hover toast。
 - **测试**：`test/queue-overview.test.mjs` 8 例（口径/状态/边界/规模）；`test/queue-overview-wiring.test.mjs` 9 例（接线/只读/构建产物）；
-  `scripts/e2e-queue-overview.mjs` 19 例确定性组件 E2E（真实 Chromium + React 18 UMD + 构建产物，覆盖打开/再点关闭/点外关闭/弹窗内点击/Esc 回焦/
+  `scripts/e2e-queue-overview.mjs` 19 例确定性组件 E2E（真实 Chromium + React 18 UMD + 构建产物，覆盖打开/再点关闭/点外与 Esc 不关闭（常驻）/弹窗内点击/只有触发器能关/
   空态/加载/错误/队列 0→3→1 动态/400 行性能/关闭态零订阅/紧凑图标）+ 8 例真机只读冒烟（`--live`）＝ **27/27**。
   证据与截图：`../docs/queue-overview-20261223/`。
 
@@ -246,8 +246,8 @@ factory 签名、工厂尾）。前置条件：`-Checkout` 指向的 DSH 源码 
 测试集共 **91** 例：`usage-stats` 21、`interruption` 27、`client-shape` 9、`host-integration` 3、`alarm-replay` 2、`footer-fit` 7、`host-loader-topology` 5、`queue-overview` 8、`queue-overview-wiring` 9；
 另有 `integration-check.mjs` 驱动宿主全链路（事件管线计价 / 幂等计次 / 顶层过滤 → 余额查询（seam/env 回退）
 → 失败降级 → `/api/usage` → 持久化落盘）。
-端到端 `scripts/e2e-queue-overview.mjs`：A 部分 19 例（真实 `lib/client.js` + React 18 UMD + 受控同形快照，覆盖打开/再点关闭/点外关闭/
-弹窗内点击/Esc 回焦/空态/加载/错误/队列 0→3→1 动态/400 行性能/关闭态零订阅/紧凑图标）；B 部分 8 例（`--live`，dev 3090 只读真机冒烟）。
+端到端 `scripts/e2e-queue-overview.mjs`：A 部分 19 例（真实 `lib/client.js` + React 18 UMD + 受控同形快照，覆盖打开/再点关闭/点外与 Esc 不关闭（常驻）/
+弹窗内点击/只有触发器能关/空态/加载/错误/队列 0→3→1 动态/400 行性能/关闭态零订阅/紧凑图标）；B 部分 8 例（`--live`，dev 3090 只读真机冒烟）。
 证据与截图在 `../docs/queue-overview-20261223/`。
 
 ## 八、持久化与安全
@@ -277,6 +277,8 @@ factory 签名、工厂尾）。前置条件：`-Checkout` 指向的 DSH 源码 
 10. **「排队任务数」只算 `inbox['next-turn']`**：`next-step` 是本轮内注入输入，不计；口径与 DSH 输入区队列语义一致，只读队列、不改队列。
 11. **空态/动态队列的 E2E 用同形快照**：真实界面在用户有运行中会话时无法安全制造「全局空」；确定性组件 E2E 用真实构建产物 + 受控快照验证，
     真机冒烟只读验证真实数据路径。`scripts/e2e-queue-overview.mjs` 依赖 `PW_PATH`/`DSH_CHECKOUT`（`--live` 另需 `DSH_AUTH_HELPER`）。
+12. **弹窗常驻语义（v0.3.1 用户指令）**：只有点击状态栏触发器能开关；点击其它位置与按 Esc 都不关闭；不注册任何 document 级关闭监听。
+    唯一的非点击关闭是侧栏切到窄轨（触发器消失）。改交互要同步改 SPEC §4.2.2、接线门禁 W5、E2E H9–H11/L6–L7。
 
 ## 十、依赖与许可
 

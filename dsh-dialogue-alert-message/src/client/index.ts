@@ -14,9 +14,11 @@
  * v0.3.0「运行中会话队列概览」：点击宽态这一行（全文或紧凑图标）打开小弹窗，
  * 只读列出各工作区下正在运行的会话及排队任务数（useSessions/useWorkspaces 的既有快照，
  * 折叠在零依赖叶子 queue-overview.ts；弹窗只在打开时挂载 ⇒ 关闭时零订阅、零渲染、零拉取）。
+ * v0.3.1 交互（用户指令 2026-12-23）：**只有点击 message（触发器）才打开/关闭**；点击其它任何位置
+ * 不关闭（弹窗常驻）；Esc 也不关闭；仅当状态栏切到窄轨（触发器消失）时自动关闭。
  * 窄轨（wide=false）仍是「展开侧边栏」按钮，行为不变。
  */
-import { Fragment, createElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, createElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { statusTextOf } from '../lib/usage-stats.js'
@@ -169,7 +171,6 @@ type SnapshotSelectorHook = (selector: (state: any) => any) => any
 
 interface QueueOverviewPopoverProps {
   anchorRef: { current: HTMLElement | null }
-  onClose: (restoreFocus?: boolean) => void
   useSessions?: SnapshotSelectorHook
   useWorkspaces?: SnapshotSelectorHook
 }
@@ -177,7 +178,6 @@ interface QueueOverviewPopoverProps {
 interface QueueOverviewSurfaceProps {
   overview: QueueOverview
   anchorRef: { current: HTMLElement | null }
-  onClose: (restoreFocus?: boolean) => void
 }
 
 interface QueueOverviewPlacement {
@@ -189,11 +189,11 @@ interface QueueOverviewPlacement {
 }
 
 /**
- * 弹窗壳体（portal 到 body，避免被侧栏/底部行裁剪）：定位、外部点击、Esc、resize 重算。
+ * 弹窗壳体（portal 到 body，避免被侧栏/底部行裁剪）：定位与 resize/scroll 重算。
+ * v0.3.1 起不注册任何 document 级「点击外部/Esc 关闭」监听：弹窗常驻，只有触发器点击能开关它。
  * 自身只读 `overview` 与 refs；不订阅快照、不发请求。
  */
-function QueueOverviewSurface({ overview, anchorRef, onClose }: QueueOverviewSurfaceProps) {
-  const panelRef = useRef<HTMLDivElement | null>(null)
+function QueueOverviewSurface({ overview, anchorRef }: QueueOverviewSurfaceProps) {
   const [position, setPosition] = useState<QueueOverviewPlacement | null>(null)
 
   useLayoutEffect(() => {
@@ -230,31 +230,6 @@ function QueueOverviewSurface({ overview, anchorRef, onClose }: QueueOverviewSur
       window.removeEventListener('scroll', update, true)
     }
   }, [anchorRef])
-
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent): void => {
-      const target = event.target as Node | null
-      if (target === null) return
-      // 点击弹窗内部不关闭；点击触发器交给它的 click 切换（避免 pointerdown 先关、click 又开）。
-      if (panelRef.current?.contains(target) === true) return
-      if (anchorRef.current?.contains(target) === true) return
-      onClose()
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => { document.removeEventListener('pointerdown', onPointerDown, true) }
-  }, [anchorRef, onClose])
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        onClose(true)
-      }
-    }
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => { document.removeEventListener('keydown', onKeyDown, true) }
-  }, [onClose])
 
   const stateStyle: Record<string, unknown> = {
     padding: '10px 8px',
@@ -372,7 +347,6 @@ function QueueOverviewSurface({ overview, anchorRef, onClose }: QueueOverviewSur
     createElement(
       'div',
       {
-        ref: panelRef,
         id: QUEUE_OVERVIEW_ID,
         role: 'dialog',
         'aria-label': '运行中会话队列概览',
@@ -419,24 +393,23 @@ function QueueOverviewSurface({ overview, anchorRef, onClose }: QueueOverviewSur
 
 /** 订阅版：仅在弹窗打开时挂载，从 DSH 全局标准 props 的 hooks 读两个既有快照。 */
 function QueueOverviewLive(props: QueueOverviewPopoverProps) {
-  const { anchorRef, onClose } = props
+  const { anchorRef } = props
   const useSessions = props.useSessions as SnapshotSelectorHook
   const useWorkspaces = props.useWorkspaces as SnapshotSelectorHook
   const sessions = useSessions((state: any) => state)
   const workspaces = useWorkspaces((state: any) => state)
   const overview = useMemo(() => buildQueueOverview({ sessions, workspaces }), [sessions, workspaces])
-  return createElement(QueueOverviewSurface, { overview, anchorRef, onClose })
+  return createElement(QueueOverviewSurface, { overview, anchorRef })
 }
 
 /** 守卫：非 DSH 测试壳缺少 hooks 时落 error 态（不崩），不改变 DSH 正常路径。 */
 function QueueOverviewPopover(props: QueueOverviewPopoverProps) {
-  const { anchorRef, onClose, useSessions, useWorkspaces } = props
+  const { anchorRef, useSessions, useWorkspaces } = props
   const hooksReady = typeof useSessions === 'function' && typeof useWorkspaces === 'function'
   if (!hooksReady) {
     return createElement(QueueOverviewSurface, {
       overview: buildQueueOverview({}),
       anchorRef,
-      onClose,
     })
   }
   return createElement(QueueOverviewLive, props)
@@ -556,12 +529,8 @@ function DialogueAlertBar({ wide, toggleSidebar, useSessions, useWorkspaces }: {
   const measureRef = useRef<HTMLSpanElement>(null)
   const [compact, setCompact] = useState(false)
   const text = statusTextOf(usage)
-  const closeOverview = useCallback((restoreFocus?: boolean): void => {
-    setOverviewOpen(false)
-    if (restoreFocus === true) rootRef.current?.focus()
-  }, [])
 
-  // 折叠到窄轨就关闭弹窗：回到宽态时不自动重开（用户没有再次点击）。
+  // 只有触发器消失（切到窄轨 = 侧栏折叠）时才被动关闭；回到宽态不自动重开（用户没有再次点击）。
   useEffect(() => { if (!wide) setOverviewOpen(false) }, [wide])
 
   useEffect(() => {
@@ -615,7 +584,6 @@ function DialogueAlertBar({ wide, toggleSidebar, useSessions, useWorkspaces }: {
   const overviewLayer = overviewOpen
     ? createElement(QueueOverviewPopover, {
       anchorRef: rootRef,
-      onClose: closeOverview,
       useSessions,
       useWorkspaces,
     })
