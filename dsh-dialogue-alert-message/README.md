@@ -87,7 +87,7 @@
   会话运行态与 `inbox` 投影都是 DSH 既有快照/control stream 的既有推送。折叠口径写在零依赖叶子
   `src/lib/queue-overview.ts` 的 `buildQueueOverview`（8 例单测），客户端不另抄一份。
 - **性能与资源**：弹窗组件只在打开时挂载 ⇒ 关闭态**零订阅**（不调用 `useSessions`/`useWorkspaces`）、零弹窗 DOM、零监听、零请求；
-  打开态只有两个既有 hook + `useMemo` 折叠，无轮询/定时器；仅渲染运行中会话行。400 行 / 40 工作区打开实测约 44ms；
+  打开态只有两个既有 hook + `useMemo` 折叠，无轮询/定时器；仅渲染运行中会话行。400 行 / 40 工作区打开实测约 48ms；
   2000 个会话成员的纯折叠约 11ms。弹窗 `position: fixed` portal 到 `body`（不被侧栏裁剪）、宽 288px、最大高 320px 内部滚动、
   默认在触发器上方 8px、`z-index: 300`；样式全部走 DSH 主题 token（Shadcn/Tailwind 风格的极简面/细边/胶囊徽标）。
 - **hover 策略**：关闭时保留原有原生 `title` 悬浮提示并追加「点击查看运行中会话队列」；打开时移除 `title`，避免原生 tooltip 与弹窗同时出现；

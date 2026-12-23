@@ -161,7 +161,7 @@ v0.3.0 扩展**不新增** RPC / HTTP / push topic：会话与工作区数据只
 - **打开态事件驱动**：只用两个既有 hook 读快照；无轮询、无 `setInterval`/`setTimeout`、无 fetch；仅当快照引用变化时重渲染。
 - **折叠开销**：纯函数 `buildQueueOverview` 单次 O(Σ `workspace.sessionIds`)（`Set` 去重，不扫全量会话表与未归属会话）；
   组件侧 `useMemo` 以 `[sessions, workspaces]` 引用为依赖；仅渲染运行中会话行；行级无状态。
-- **规模**：400 个运行中会话 / 40 个工作区时，打开至 400 行渲染完成实测约 44ms（目标阈值 `< 1500ms`）；
+- **规模**：400 个运行中会话 / 40 个工作区时，打开至 400 行渲染完成实测约 48ms（目标阈值 `< 1500ms`）；
   弹窗高度上限 320px（内部滚动），不撑破视口；2000 个会话成员的纯折叠实测约 11ms（阈值 `< 100ms`，单测 Q7）；
   打开后空闲 700ms 内 hook 调用数/fetch 数不增长（无轮询，E2E H7）。
 - **生命周期**：弹窗内 effect 的 pointerdown/keydown/resize/scroll 监听均在 cleanup 移除；hooks 随组件卸载释放；
@@ -199,9 +199,9 @@ v0.3.0 扩展**不新增** RPC / HTTP / push topic：会话与工作区数据只
 - [ ] `node integration-check.mjs` 全 PASS（宿主 5 场景不变）
 - [ ] 确定性组件 E2E：`node scripts/e2e-queue-overview.mjs` **19/19**（真实 Chromium + React 18 UMD + 构建产物 `lib/client.js`；覆盖打开、再次点击关闭、点击外部关闭、弹窗内点击不关闭、Esc 关闭并回焦、空态、加载态、错误态、队列数量 0→3→1 动态变化、400 行/40 工作区性能、关闭态零订阅/零请求、紧凑图标触发器、触发器 title 抑制、单行省略、portal 与定位）
 - [ ] 真机冒烟：`node scripts/e2e-queue-overview.mjs --live` **8/8**（dev 3090 只读：触发器存在、点击打开、再点关闭、点外关闭、弹窗内点击不关闭、Esc 回焦、portal/定位/宽 288/在视口内、行与 `排队 N` 徽标自洽、弹窗内无按钮/链接、无本插件 JS 错误、打开 < 1500ms）
-- [ ] 本次真机读数：5 个运行中会话 / 27 个排队任务 / 2 个工作区分组；打开至弹窗可见约 61ms；弹窗 portal 到 `body`、宽 288、位于触发器上方 8px、未超出视口
+- [ ] 本次真机读数：5 个运行中会话 / 27 个排队任务 / 2 个工作区分组；打开至弹窗可见约 65ms；弹窗 portal 到 `body`、宽 288、位于触发器上方 8px、未超出视口
 - [ ] 打开态触发器 `title` 为空、关闭后恢复；`aria-expanded`/`aria-haspopup="dialog"`/`aria-controls` 正确；关闭态无弹窗 DOM、无 `useSessions`/`useWorkspaces` 调用、无新增请求（E2E H1/H3/H6/H7/H8）
-- [ ] 性能：2000 个会话成员的纯折叠实测约 11ms（阈值 < 100ms，单测 Q7）；400 行打开实测约 44ms（阈值 < 1500ms，E2E H16）；空闲 700ms 无轮询增长（H7）
+- [ ] 性能：2000 个会话成员的纯折叠实测约 11ms（阈值 < 100ms，单测 Q7）；400 行打开实测约 48ms（阈值 < 1500ms，E2E H16）；空闲 700ms 无轮询增长（H7）
 - [ ] 既有验收保持：`dev_reload_package` 后 fiber active，`/api/usage` 返回 `{ok:true,data:{...}}`（本次为纯客户端扩展，宿主代码与 `/api/usage`、`/api/status` 未改）
 - [ ] `/api/status` 行为不变
 - [ ] 浏览器硬刷新（Ctrl+F5）后状态栏显示精确文案、数字 tabular-nums、余额失败时 `--`
