@@ -40,6 +40,7 @@
 ## 截图
 
 - [live-open.png](live-open.png)：dev 3090 真机打开态（真实会话分组；排队 0 行显示「运行中」）。
+- [running-sessions-queue-overview.png](running-sessions-queue-overview.png)：用户提供的运行中会话队列概览截图（按工作区分组；排队 0 行显示「运行中」）。
 - [harness-open.png](harness-open.png)：确定性夹具（项目甲/乙；排队 2/1/0 → 排队 2/排队 1/运行中）。
 - [harness-empty.png](harness-empty.png)：空态。
 - [harness-large-400.png](harness-large-400.png)：400 行压力场景。
