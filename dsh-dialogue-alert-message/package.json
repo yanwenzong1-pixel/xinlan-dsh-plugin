@@ -1,7 +1,7 @@
 {
   "name": "@dsh-external/dsh-dialogue-alert-message",
-  "version": "0.2.4",
-  "description": "Monitor DSH dialogue execution states, alert on forced interruptions (tool error / forced cancel / session eviction / host restart) with per-level sounds, and show DeepSeek account usage (count/balance) in the sidebar",
+  "version": "0.3.0",
+  "description": "Monitor DSH dialogue execution states, alert on forced interruptions (tool error / forced cancel / session eviction / host restart) with per-level sounds, and show DeepSeek account usage (count/balance) in the sidebar; v0.3.0 adds a read-only running-session queue overview popover opened by clicking the sidebar status line",
   "private": true,
   "type": "module",
   "main": "./lib/index.js",
@@ -36,7 +36,7 @@
     "build:client": "tsdown",
     "check:client-shape": "node --test test/client-shape.test.mjs",
     "postbuild:client": "npm run check:client-shape",
-    "test": "node --test && node integration-check.mjs"
+    "test": "node --test && node integration-check.mjs", "e2e:queue-overview": "node scripts/e2e-queue-overview.mjs"
   },
   "exports": {
     ".": {

@@ -10,12 +10,27 @@
  * shared pure formatter: 对话: N，余额: Y.YY元
  * (tabular-nums; '--' while unknown/failed; 「当日: X.XX元」已于 v0.2.2 按要求下屏). The collapsed
  * icon button keeps its original behavior. No other plugin is involved (v0.2.1).
+ *
+ * v0.3.0「运行中会话队列概览」：点击宽态这一行（全文或紧凑图标）打开小弹窗，
+ * 只读列出各工作区下正在运行的会话及排队任务数（useSessions/useWorkspaces 的既有快照，
+ * 折叠在零依赖叶子 queue-overview.ts；弹窗只在打开时挂载 ⇒ 关闭时零订阅、零渲染、零拉取）。
+ * 窄轨（wide=false）仍是「展开侧边栏」按钮，行为不变。
  */
-import { createElement, useEffect, useRef, useState } from 'react'
+import { Fragment, createElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { statusTextOf } from '../lib/usage-stats.js'
 import { COMPACT_ICON_WIDTH_PX, availableForText, shouldCompact } from '../lib/footer-fit.js'
 import { replayDecision, REPLAY_MAP_CAP } from '../lib/alarm-replay.js'
+import {
+  buildQueueOverview,
+  queuedTextOf,
+  QUEUE_OVERVIEW_TITLE,
+  QUEUE_OVERVIEW_LOADING_TEXT,
+  QUEUE_OVERVIEW_ERROR_TEXT,
+  QUEUE_OVERVIEW_EMPTY_TEXT,
+} from '../lib/queue-overview.js'
+import type { QueueOverview } from '../lib/queue-overview.js'
 
 type ClientContext = {
   slots: any
@@ -140,9 +155,302 @@ function RunningIcon(size = 18) {
   )
 }
 
-function DialogueAlertBar({ wide, toggleSidebar }: { wide: boolean; toggleSidebar?: () => void }) {
+/** 队列概览小弹窗的稳定 DOM id（触发器 aria-controls 指向它）。 */
+const QUEUE_OVERVIEW_ID = 'dsh-queue-overview'
+/** 小弹窗固定宽度（小尺寸；视口更窄时按 16px 边距夹取）。 */
+const QUEUE_OVERVIEW_WIDTH = 288
+const QUEUE_OVERVIEW_MAX_HEIGHT = 320
+const QUEUE_OVERVIEW_MIN_HEIGHT = 96
+const QUEUE_OVERVIEW_GAP = 8
+const QUEUE_OVERVIEW_MARGIN = 8
+const QUEUE_OVERVIEW_MIN_ABOVE = 160
+
+type SnapshotSelectorHook = (selector: (state: any) => any) => any
+
+interface QueueOverviewPopoverProps {
+  anchorRef: { current: HTMLElement | null }
+  onClose: (restoreFocus?: boolean) => void
+  useSessions?: SnapshotSelectorHook
+  useWorkspaces?: SnapshotSelectorHook
+}
+
+interface QueueOverviewSurfaceProps {
+  overview: QueueOverview
+  anchorRef: { current: HTMLElement | null }
+  onClose: (restoreFocus?: boolean) => void
+}
+
+interface QueueOverviewPlacement {
+  left: number
+  width: number
+  top?: number
+  bottom?: number
+  maxHeight: number
+}
+
+/**
+ * 弹窗壳体（portal 到 body，避免被侧栏/底部行裁剪）：定位、外部点击、Esc、resize 重算。
+ * 自身只读 `overview` 与 refs；不订阅快照、不发请求。
+ */
+function QueueOverviewSurface({ overview, anchorRef, onClose }: QueueOverviewSurfaceProps) {
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const [position, setPosition] = useState<QueueOverviewPlacement | null>(null)
+
+  useLayoutEffect(() => {
+    const update = (): void => {
+      const anchor = anchorRef.current
+      if (anchor === null) return
+      const rect = anchor.getBoundingClientRect()
+      const viewportWidth = window.innerWidth
+      const viewportHeight = window.innerHeight
+      const width = Math.min(QUEUE_OVERVIEW_WIDTH, Math.max(160, viewportWidth - QUEUE_OVERVIEW_MARGIN * 2))
+      const left = Math.max(
+        QUEUE_OVERVIEW_MARGIN,
+        Math.min(rect.left, viewportWidth - width - QUEUE_OVERVIEW_MARGIN),
+      )
+      const spaceAbove = rect.top - QUEUE_OVERVIEW_GAP - QUEUE_OVERVIEW_MARGIN
+      const spaceBelow = viewportHeight - rect.bottom - QUEUE_OVERVIEW_GAP - QUEUE_OVERVIEW_MARGIN
+      // 优先向上（底部状态栏的常规位置）；上方实在不够且下方更宽裕时才向下。
+      const openBelow = spaceAbove < QUEUE_OVERVIEW_MIN_ABOVE && spaceBelow > spaceAbove
+      const maxHeight = Math.min(
+        QUEUE_OVERVIEW_MAX_HEIGHT,
+        Math.max(QUEUE_OVERVIEW_MIN_HEIGHT, openBelow ? spaceBelow : spaceAbove),
+      )
+      if (openBelow) {
+        setPosition({ left, width, top: Math.round(rect.bottom + QUEUE_OVERVIEW_GAP), maxHeight })
+      } else {
+        setPosition({ left, width, bottom: Math.round(viewportHeight - rect.top + QUEUE_OVERVIEW_GAP), maxHeight })
+      }
+    }
+    update()
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    return () => {
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+    }
+  }, [anchorRef])
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node | null
+      if (target === null) return
+      // 点击弹窗内部不关闭；点击触发器交给它的 click 切换（避免 pointerdown 先关、click 又开）。
+      if (panelRef.current?.contains(target) === true) return
+      if (anchorRef.current?.contains(target) === true) return
+      onClose()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => { document.removeEventListener('pointerdown', onPointerDown, true) }
+  }, [anchorRef, onClose])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onClose(true)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => { document.removeEventListener('keydown', onKeyDown, true) }
+  }, [onClose])
+
+  const stateStyle: Record<string, unknown> = {
+    padding: '10px 8px',
+    color: 'var(--dsw-alias-label-secondary, #9AA3B2)',
+    fontSize: 12,
+    lineHeight: '18px',
+    whiteSpace: 'nowrap',
+  }
+  const stateNode = (state: 'loading' | 'error' | 'empty', text: string) => createElement(
+    'div',
+    { 'data-dsh-queue-state': state, role: 'status', style: stateStyle },
+    text,
+  )
+
+  const body = overview.state === 'loading'
+    ? stateNode('loading', QUEUE_OVERVIEW_LOADING_TEXT)
+    : overview.state === 'error'
+      ? stateNode('error', QUEUE_OVERVIEW_ERROR_TEXT)
+      : overview.groups.length === 0
+        ? stateNode('empty', QUEUE_OVERVIEW_EMPTY_TEXT)
+        : createElement(
+          'div',
+          { 'data-dsh-queue-list': '1' },
+          overview.groups.map((group) => createElement(
+            'section',
+            {
+              key: group.workspaceId,
+              'data-dsh-queue-group': group.workspaceId,
+              style: { minWidth: 0, marginTop: 6 },
+            },
+            createElement('div', {
+              style: {
+                padding: '0 8px 2px',
+                color: 'var(--dsw-alias-label-secondary, #9AA3B2)',
+                fontSize: 11,
+                lineHeight: '16px',
+                fontWeight: 600,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              },
+            }, group.workspaceName),
+            group.sessions.map((session) => createElement(
+              'div',
+              {
+                key: session.sessionId,
+                'data-dsh-queue-row': session.sessionId,
+                'data-dsh-queue-count': session.queued,
+                'aria-label': `${session.name}，排队 ${session.queued} 个任务`,
+                style: {
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  height: 28,
+                  padding: '0 8px',
+                  borderRadius: 8,
+                  minWidth: 0,
+                },
+              },
+              createElement('span', {
+                style: {
+                  flex: '1 1 auto',
+                  minWidth: 0,
+                  color: 'var(--dsw-alias-label-primary, #E6E9EF)',
+                  fontSize: 12,
+                  lineHeight: '18px',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                },
+              }, session.name),
+              createElement('span', {
+                style: {
+                  flex: '0 0 auto',
+                  padding: '1px 8px',
+                  borderRadius: 999,
+                  border: '1px solid var(--dsw-alias-border-l1, rgba(255,255,255,0.10))',
+                  background: 'var(--dsw-alias-bg-layer-2, rgba(255,255,255,0.06))',
+                  color: session.queued > 0
+                    ? 'var(--dsw-alias-brand-primary, #60A5FA)'
+                    : 'var(--dsw-alias-label-secondary, #9AA3B2)',
+                  fontSize: 11,
+                  lineHeight: '16px',
+                  fontVariantNumeric: 'tabular-nums',
+                  whiteSpace: 'nowrap',
+                },
+              }, queuedTextOf(session.queued)),
+            )),
+          )),
+        )
+
+  const panelStyle: Record<string, unknown> = {
+    position: 'fixed',
+    zIndex: 300,
+    left: position === null ? QUEUE_OVERVIEW_MARGIN : position.left,
+    width: position === null ? QUEUE_OVERVIEW_WIDTH : position.width,
+    ...(position?.top !== undefined ? { top: position.top } : {}),
+    ...(position?.bottom !== undefined ? { bottom: position.bottom } : {}),
+    maxHeight: position === null ? QUEUE_OVERVIEW_MAX_HEIGHT : position.maxHeight,
+    overflowY: 'auto',
+    boxSizing: 'border-box',
+    padding: 10,
+    borderRadius: 12,
+    border: '1px solid var(--dsw-alias-border-l1, rgba(255,255,255,0.10))',
+    background: 'var(--dsw-alias-bg-overlay, #1F2229)',
+    boxShadow: '0 12px 32px rgba(0, 0, 0, 0.32)',
+    color: 'var(--dsw-alias-label-primary, #E6E9EF)',
+    fontFamily: TEXT_FONT_FAMILY,
+    fontSize: 12,
+    lineHeight: '18px',
+  }
+
+  return createPortal(
+    createElement(
+      'div',
+      {
+        ref: panelRef,
+        id: QUEUE_OVERVIEW_ID,
+        role: 'dialog',
+        'aria-label': '运行中会话队列概览',
+        'data-dsh-queue-overview': 'panel',
+        style: panelStyle,
+      },
+      createElement(
+        'div',
+        {
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            padding: '0 8px 4px',
+            color: 'var(--dsw-alias-label-secondary, #9AA3B2)',
+            fontSize: 12,
+            lineHeight: '18px',
+            fontWeight: 600,
+            whiteSpace: 'nowrap',
+          },
+        },
+        createElement('span', null, QUEUE_OVERVIEW_TITLE),
+      ),
+      createElement('span', {
+        'aria-live': 'polite',
+        style: {
+          position: 'absolute',
+          width: 1,
+          height: 1,
+          margin: -1,
+          padding: 0,
+          overflow: 'hidden',
+          clip: 'rect(0, 0, 0, 0)',
+          whiteSpace: 'nowrap',
+          border: 0,
+        },
+      }, `${QUEUE_OVERVIEW_TITLE}：${overview.runningCount} 个会话，${overview.queuedCount} 个排队任务`),
+      body,
+    ),
+    document.body,
+  )
+}
+
+/** 订阅版：仅在弹窗打开时挂载，从 DSH 全局标准 props 的 hooks 读两个既有快照。 */
+function QueueOverviewLive(props: QueueOverviewPopoverProps) {
+  const { anchorRef, onClose } = props
+  const useSessions = props.useSessions as SnapshotSelectorHook
+  const useWorkspaces = props.useWorkspaces as SnapshotSelectorHook
+  const sessions = useSessions((state: any) => state)
+  const workspaces = useWorkspaces((state: any) => state)
+  const overview = useMemo(() => buildQueueOverview({ sessions, workspaces }), [sessions, workspaces])
+  return createElement(QueueOverviewSurface, { overview, anchorRef, onClose })
+}
+
+/** 守卫：非 DSH 测试壳缺少 hooks 时落 error 态（不崩），不改变 DSH 正常路径。 */
+function QueueOverviewPopover(props: QueueOverviewPopoverProps) {
+  const { anchorRef, onClose, useSessions, useWorkspaces } = props
+  const hooksReady = typeof useSessions === 'function' && typeof useWorkspaces === 'function'
+  if (!hooksReady) {
+    return createElement(QueueOverviewSurface, {
+      overview: buildQueueOverview({}),
+      anchorRef,
+      onClose,
+    })
+  }
+  return createElement(QueueOverviewLive, props)
+}
+
+function DialogueAlertBar({ wide, toggleSidebar, useSessions, useWorkspaces }: {
+  wide: boolean
+  toggleSidebar?: () => void
+  useSessions?: SnapshotSelectorHook
+  useWorkspaces?: SnapshotSelectorHook
+}) {
   const [counts, setCounts] = useState<Counts>({ running: 0, error: 0, completed: 0 })
   const [usage, setUsage] = useState<NonNullable<UsagePayload['data']> | null>(null)
+  const [overviewOpen, setOverviewOpen] = useState(false)
   const lastSeqRef = useRef(0)
   // 同一报警（id）播放计数：最多连续播放 3 次（防 ack 失败/多轮询导致无限循环）。
   const replayCountRef = useRef(new Map<string, number>())
@@ -244,10 +552,17 @@ function DialogueAlertBar({ wide, toggleSidebar }: { wide: boolean; toggleSideba
   // 会占满整行（2026-10-13 真机实测：行 256px、Cordis 层 256px、本插件被压成 clientWidth 20 /
   // scrollWidth 169）。这里实测「本插件可用宽度 vs 文案所需宽度」，装不下就降级成紧凑图标
   // （完整文案进 title 悬停可见），空间回来后自动恢复；判定在纯函数 shouldCompact（有单测）。
-  const rootRef = useRef<HTMLDivElement>(null)
+  const rootRef = useRef<HTMLButtonElement>(null)
   const measureRef = useRef<HTMLSpanElement>(null)
   const [compact, setCompact] = useState(false)
   const text = statusTextOf(usage)
+  const closeOverview = useCallback((restoreFocus?: boolean): void => {
+    setOverviewOpen(false)
+    if (restoreFocus === true) rootRef.current?.focus()
+  }, [])
+
+  // 折叠到窄轨就关闭弹窗：回到宽态时不自动重开（用户没有再次点击）。
+  useEffect(() => { if (!wide) setOverviewOpen(false) }, [wide])
 
   useEffect(() => {
     if (!wide) return
@@ -296,6 +611,16 @@ function DialogueAlertBar({ wide, toggleSidebar }: { wide: boolean; toggleSideba
     return () => { observer.disconnect() }
   }, [wide, text])
 
+  // 弹窗只在打开时挂载：关闭态这里只是 null，不订阅快照、不渲染、不拉取。
+  const overviewLayer = overviewOpen
+    ? createElement(QueueOverviewPopover, {
+      anchorRef: rootRef,
+      onClose: closeOverview,
+      useSessions,
+      useWorkspaces,
+    })
+    : null
+
   if (!wide) {
     return createElement(
       'button',
@@ -340,50 +665,85 @@ function DialogueAlertBar({ wide, toggleSidebar }: { wide: boolean; toggleSideba
   if (compact) {
     const tone = counts.error > 0 ? '#F87171' : counts.running > 0 ? '#60A5FA' : 'var(--al-text2, #9AA3B2)'
     return createElement(
-      'div',
-      {
-        ref: rootRef,
-        title: `对话运行状态：${text}（同行插件占满底部行，已收起为图标；悬停查看完整数据）`,
-        'aria-label': `对话运行状态：${text}`,
-        style: {
-          flex: '0 0 auto',
-          minWidth: 0,
-          width: COMPACT_ICON_WIDTH_PX,
-          height: 32,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: tone,
-          overflow: 'hidden',
+      Fragment,
+      null,
+      createElement(
+        'button',
+        {
+          type: 'button',
+          ref: rootRef,
+          'data-dsh-queue-overview-trigger': '1',
+          'aria-haspopup': 'dialog',
+          'aria-expanded': overviewOpen,
+          'aria-controls': overviewOpen ? QUEUE_OVERVIEW_ID : undefined,
+          title: overviewOpen
+            ? undefined
+            : `对话运行状态：${text}（同行插件占满底部行，已收起为图标；点击查看运行中会话队列）`,
+          'aria-label': `对话运行状态：${text}`,
+          onClick: () => { setOverviewOpen((prev) => !prev) },
+          style: {
+            flex: '0 0 auto',
+            minWidth: 0,
+            width: COMPACT_ICON_WIDTH_PX,
+            height: 32,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 0,
+            border: 'none',
+            background: 'transparent',
+            color: tone,
+            cursor: 'pointer',
+            overflow: 'hidden',
+          },
         },
-      },
-      RunningIcon(COMPACT_ICON_WIDTH_PX),
-      measureNode,
+        RunningIcon(COMPACT_ICON_WIDTH_PX),
+        measureNode,
+      ),
+      overviewLayer,
     )
   }
 
   // 缺失态占位：首次加载未完成 → 全部 '--'；余额未知/刷新失败 → 仅余额 '--'。
   // 文案由纯函数 statusTextOf 统一给出（单测钉住；v0.2.2 起不再含「当日」）。
+  // 宽态这一行本身就是「运行中会话队列概览」的触发器（按钮语义；打开时去掉原生 title，避免 hover 提示盖住弹窗）。
   return createElement(
-    'div',
-    {
-      ref: rootRef,
-      title: `对话运行状态：${text}`,
-      style: {
-        flex: '0 0 auto',
-        minWidth: 0,
-        padding: `6px ${TEXT_PADDING_X}px`,
-        fontSize: TEXT_FONT_SIZE,
-        lineHeight: '18px',
-        color: 'var(--al-text2, #9AA3B2)',
-        fontFamily: TEXT_FONT_FAMILY,
-        fontVariantNumeric: 'tabular-nums',
-        whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
+    Fragment,
+    null,
+    createElement(
+      'button',
+      {
+        type: 'button',
+        ref: rootRef,
+        'data-dsh-queue-overview-trigger': '1',
+        'aria-haspopup': 'dialog',
+        'aria-expanded': overviewOpen,
+        'aria-controls': overviewOpen ? QUEUE_OVERVIEW_ID : undefined,
+        title: overviewOpen
+          ? undefined
+          : `对话运行状态：${text}（点击查看运行中会话队列）`,
+        onClick: () => { setOverviewOpen((prev) => !prev) },
+        style: {
+          flex: '0 0 auto',
+          minWidth: 0,
+          padding: `6px ${TEXT_PADDING_X}px`,
+          border: 'none',
+          background: 'transparent',
+          cursor: 'pointer',
+          textAlign: 'left',
+          fontSize: TEXT_FONT_SIZE,
+          lineHeight: '18px',
+          color: 'var(--al-text2, #9AA3B2)',
+          fontFamily: TEXT_FONT_FAMILY,
+          fontVariantNumeric: 'tabular-nums',
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        },
       },
-    },
-    text,
-    measureNode,
+      text,
+      measureNode,
+    ),
+    overviewLayer,
   )
 }

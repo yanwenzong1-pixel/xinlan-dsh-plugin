@@ -5,16 +5,16 @@
 报警走本插件**自包含**通道（宿主内部队列 `/api/alarm` → 本插件客户端 WebAudio 发声 + ack），
 **不与其他任何插件交互**。
 
-- 当前版本：`0.2.4`（`package.json`；2026-10-25 修「http 换长链后余额数字消失」：宿主 isolate fiber 下直读未 inject 的 typertGateway 抛错被 apply 吞掉，Web API/余额定时器未注册）
+- 当前版本：`0.3.0`（`package.json`；2026-12-23 新增「运行中会话队列概览」只读小弹窗；2026-10-25 修「http 换长链后余额数字消失」：宿主 isolate fiber 下直读未 inject 的 typertGateway 抛错被 apply 吞掉，Web API/余额定时器未注册）
 - 形态：宿主半 `src/index.ts` + 客户端半 `src/client/index.ts`（插槽 `sidebar.footer.action`，`order: 10`）
 - 配套文件：`SPEC.md`（设计说明）、`integration-check.mjs`（宿主全链路检查）
-- 客户端注入：`['slots', 'connection']`（`src/client/index.ts:24`）
+- 客户端注入：`['slots', 'connection']`（`src/client/index.ts:41`）；v0.3.0 弹窗另用全局标准 props `useSessions` / `useWorkspaces`（不是 inject 服务，不新增包依赖）
 
-## 一、两块能力
+## 一、三块能力
 
 ### 1. 状态栏与用量
 
-状态栏在侧栏「设置」按钮**上方**（`src/client/index.ts:107-111`），宽态文本为固定格式：
+状态栏在侧栏「设置」按钮**上方**（`src/client/index.ts:131-137`），宽态文本为固定格式：
 
 ```
 对话: N，余额: Y.YY元
@@ -45,9 +45,9 @@
 > 现改为 `ctx.get('typertGateway')` 惰性可选读取（网关/推送中心晚到会自动接上；push 失败不提交
 > 变化签名，下个 tick 重试），并给推送块加独立 try/catch：推送不可用绝不影响 Web API/余额/报警。
 
-- `tabular-nums`、金额两位小数；折叠态只显示一个运行状态图标按钮（点击展开侧边栏，`:200-222`）。
+- `tabular-nums`、金额两位小数；窄轨只显示一个运行状态图标按钮（点击展开侧边栏，`:624-646`）；宽态空间不足时的 12px 紧凑图标是弹窗触发器（`:665` 起，行为同宽态全文）。
 - 缺失态：首次加载未完成 → 对话数与余额都是 `--`；余额从无成功记录 → 仅余额 `--`；
-  不出现 `undefined` / `NaN` / `null` / 原始错误信息（`:225-226`、`:202-211`）。
+  不出现 `undefined` / `NaN` / `null` / 原始错误信息。
 - 客户端优先消费宿主推送（`connection.subscribe` 三个 topic），并用 **45s** 低频 HTTP 兜底
   （`setInterval(..., 45_000)`）；首拉失败按 0/1/3/10s 退避重试，宿主重启后数字尽快回来。
   长连接不可用/降级时行为与旧版一致：状态栏始终有 `--` 占位，不会空白或崩页。
@@ -66,11 +66,36 @@
 
 | 触发 | 声音 | 依据 |
 | --- | --- | --- |
-| 对话正常完成 | 叮咚：880 → 1320 Hz，700ms | `src/client/index.ts:97-99` |
-| 强制中断 | 按 `soundType`：`single`=[660] / `double`=[880,660] / `triple`=[880,660,880] | `:68-72`、`:101-104` |
-| 用户主动取消 | **静默** | `src/lib/interruption.ts:95` |
+| 对话正常完成 | 叮咚：880 → 1320 Hz，700ms | `src/client/index.ts`（`playTone`） |
+| 强制中断 | 按 `soundType`：`single`=[660] / `double`=[880,660] / `triple`=[880,660,880] | `src/client/index.ts`（`SOUND_PATTERNS`） |
+| 用户主动取消 | **静默** | `src/lib/interruption.ts` |
 
 发声用浏览器 WebAudio（`AudioContext` / `webkitAudioContext`），不可用时静默失败，不影响页面。
+
+### 3. 运行中会话队列概览（v0.3.0，2026-12-23）
+
+> 用户参考图：点击侧栏底部「对话: N，余额: Y.YY元」这一行，弹出「监控小弹窗」。
+
+- **触发**：宽态状态栏（全文，或空间不足时的紧凑图标）是 `<button>`——点击 / Enter / Space 打开弹窗，再次点击关闭；
+  点弹窗与触发器之外任意区域（`pointerdown`）关闭；`Esc` 关闭并把焦点还给触发器；状态栏切到窄轨自动关闭且不自动重开。
+  窄轨（`wide=false`）的图标按钮仍只负责「展开侧边栏」，行为不变。
+- **内容**：按工作区分组列出**所有工作区 `sessionIds` 里 `running === true`** 的会话；每行 = 会话名 + `排队 {N}`
+  （`N = inbox['next-turn'].length`；`next-step` 是本轮内注入输入，不计）。空态「暂无运行中的会话」、
+  加载态「正在读取会话状态…」、错误态「会话状态暂不可用」。弹窗**只读**：没有可点击的行/按钮，不写队列、不控制会话。
+- **数据源**：客户端全局标准 props `useSessions`（`SessionListState`：`byId[].running` / `displayTitle` / `projectionsBySession[].values.inbox`）
+  与 `useWorkspaces`（`WorkspaceSnapshot`：`items[].workspaceId/title/path/sessionIds`）——**不新增 Host 服务注入、RPC、push、轮询或存储**；
+  会话运行态与 `inbox` 投影都是 DSH 既有快照/control stream 的既有推送。折叠口径写在零依赖叶子
+  `src/lib/queue-overview.ts` 的 `buildQueueOverview`（8 例单测），客户端不另抄一份。
+- **性能与资源**：弹窗组件只在打开时挂载 ⇒ 关闭态**零订阅**（不调用 `useSessions`/`useWorkspaces`）、零弹窗 DOM、零监听、零请求；
+  打开态只有两个既有 hook + `useMemo` 折叠，无轮询/定时器；仅渲染运行中会话行。400 行 / 40 工作区打开实测约 44ms；
+  2000 个会话成员的纯折叠约 11ms。弹窗 `position: fixed` portal 到 `body`（不被侧栏裁剪）、宽 288px、最大高 320px 内部滚动、
+  默认在触发器上方 8px、`z-index: 300`；样式全部走 DSH 主题 token（Shadcn/Tailwind 风格的极简面/细边/胶囊徽标）。
+- **hover 策略**：关闭时保留原有原生 `title` 悬浮提示并追加「点击查看运行中会话队列」；打开时移除 `title`，避免原生 tooltip 与弹窗同时出现；
+  不新增自定义 hover toast。
+- **测试**：`test/queue-overview.test.mjs` 8 例（口径/状态/边界/规模）；`test/queue-overview-wiring.test.mjs` 9 例（接线/只读/构建产物）；
+  `scripts/e2e-queue-overview.mjs` 19 例确定性组件 E2E（真实 Chromium + React 18 UMD + 构建产物，覆盖打开/再点关闭/点外关闭/弹窗内点击/Esc 回焦/
+  空态/加载/错误/队列 0→3→1 动态/400 行性能/关闭态零订阅/紧凑图标）+ 8 例真机只读冒烟（`--live`）＝ **27/27**。
+  证据与截图：`../docs/queue-overview-20261223/`。
 
 ## 二、报警语义
 
@@ -99,7 +124,7 @@
 
 - **宿主侧去重**：键 `${kind}:${sessionId}:${turn}`（`src/index.ts:241`），同一中断事件重复广播只报警一次，
   新轮次可再次触发；已报警键持久化在 `alarm-settings.json` 的 `recentAlertKeys`，上限 `alarmDedupeCap`（默认 1024）。
-- **客户端封顶**：同一报警 `id` 最多连续播放 **3** 次（`src/client/index.ts:136-137` + `src/lib/alarm-replay.ts` 纯函数
+- **客户端封顶**：同一报警 `id` 最多连续播放 **3** 次（`src/client/index.ts:456` + `src/lib/alarm-replay.ts` 纯函数
   `replayDecision`），超限静默但仍尽力 ack 清队列。
 - **ack 独立路由**：`POST .../api/alarm/ack` 单独注册为 exact 路由 —— 历史上它与 `/api/alarm` 共路由被
   exact 匹配吃掉返回 404，导致「ack 永不成功 → 每秒重播 → 无限循环」（`src/index.ts:537-538` 注释）。
@@ -193,7 +218,9 @@
 `dsh.bundle.patch` 指向真实存在的 `cordis.patch.yml`，否则宿主加载 profile 直接报错退出（影响整个 dsh-web）。
 
 宿主侧需要 `webServer`（注册路由）与 `sessions`（会话状态）；客户端需要
-`@deepseek-ai/dsh-client-ui-sidebar` 的插槽。环境变量/凭据 seam 里有可用的 DeepSeek API key 才能刷新余额，
+`@deepseek-ai/dsh-client-ui-sidebar` 的插槽。v0.3.0 弹窗使用 DSH 平台提供的全局标准 props
+`useSessions` / `useWorkspaces`（ui-session / ui-workspace 提供；本插件不新增服务注入）；若宿主版本过旧缺这两个 props，
+弹窗落错误态（「会话状态暂不可用」）而不是崩页。环境变量/凭据 seam 里有可用的 DeepSeek API key 才能刷新余额，
 缺 key 或请求失败时余额显示 `--`/上次缓存，其余功能不受影响。
 
 ## 七、构建与测试
@@ -202,6 +229,12 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1   # npm run build
 npm run typecheck                                                       # tsc -p tsconfig.json --noEmit
 npm test                                                                # node --test && node integration-check.mjs
+
+# 端到端（真实 Chromium；A 部分 19 例确定性组件，--live 追加 B 部分 8 例真机只读冒烟）
+$env:PW_PATH = "<playwright/index.js 绝对路径>"; $env:DSH_CHECKOUT = "<DSH checkout 根>"
+node scripts/e2e-queue-overview.mjs
+$env:DSH_AUTH_HELPER = "<dsh-auth-cookie.mjs 绝对路径>"; $env:DSH_HOME = "<staging-home>"
+node scripts/e2e-queue-overview.mjs --live
 ```
 
 `scripts/build.ps1` 与 `dsh-quick-append` 同构：精确 junction 链接构建依赖（cordis / schemastery /
@@ -210,9 +243,12 @@ dsh-tools / dsh-llm / react / react-dom / dsh-client-ui-slots / dsh-client-ui-si
 factory 签名、工厂尾）。前置条件：`-Checkout` 指向的 DSH 源码 checkout（含 `node_modules\.bin\tsc.cmd`
 与 `node_modules\tsdown`）。参数：`-SkipLinks`、`-SkipClient`。
 
-测试集共 **62** 例：`usage-stats` 21、`interruption` 27、`client-shape` 9、`host-integration` 3、`alarm-replay` 2；
+测试集共 **91** 例：`usage-stats` 21、`interruption` 27、`client-shape` 9、`host-integration` 3、`alarm-replay` 2、`footer-fit` 7、`host-loader-topology` 5、`queue-overview` 8、`queue-overview-wiring` 9；
 另有 `integration-check.mjs` 驱动宿主全链路（事件管线计价 / 幂等计次 / 顶层过滤 → 余额查询（seam/env 回退）
 → 失败降级 → `/api/usage` → 持久化落盘）。
+端到端 `scripts/e2e-queue-overview.mjs`：A 部分 19 例（真实 `lib/client.js` + React 18 UMD + 受控同形快照，覆盖打开/再点关闭/点外关闭/
+弹窗内点击/Esc 回焦/空态/加载/错误/队列 0→3→1 动态/400 行性能/关闭态零订阅/紧凑图标）；B 部分 8 例（`--live`，dev 3090 只读真机冒烟）。
+证据与截图在 `../docs/queue-overview-20261223/`。
 
 ## 八、持久化与安全
 
@@ -236,6 +272,11 @@ factory 签名、工厂尾）。前置条件：`-Checkout` 指向的 DSH 源码 
 7. **`apply` 内部整体兜底**：初始化异常只记 `apply failed; plugin disabled for this load`，
    不允许异常冒泡导致 dsh web 启动失败（`src/index.ts:121-128`）。
 8. **客户端需刷新页面**：客户端半改动要重新 `tsdown` 后刷新浏览器（Ctrl+F5）才生效。
+9. **弹窗数据源全部是既有客户端快照**：`useSessions`（`SessionListState`）与 `useWorkspaces`（`WorkspaceSnapshot`）；
+   不新增服务注入/RPC/轮询。加新数据口径先改 `src/lib/queue-overview.ts` 与 `test/queue-overview.test.mjs`，客户端不要另抄一份。
+10. **「排队任务数」只算 `inbox['next-turn']`**：`next-step` 是本轮内注入输入，不计；口径与 DSH 输入区队列语义一致，只读队列、不改队列。
+11. **空态/动态队列的 E2E 用同形快照**：真实界面在用户有运行中会话时无法安全制造「全局空」；确定性组件 E2E 用真实构建产物 + 受控快照验证，
+    真机冒烟只读验证真实数据路径。`scripts/e2e-queue-overview.mjs` 依赖 `PW_PATH`/`DSH_CHECKOUT`（`--live` 另需 `DSH_AUTH_HELPER`）。
 
 ## 十、依赖与许可
 
