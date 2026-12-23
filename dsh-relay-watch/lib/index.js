@@ -33,6 +33,15 @@
  *
  * ⚠️ 本插件进 `dsh.profile.bundles`，属宿主启动路径：改它必须按仓库 AGENTS.md 的
  *   「包完整 → 离线自检 → 改清单 → --dump-config 干跑 → 冲突预检 → 重启」六步走。
+ *
+ * v0.7.0（2026-12-23，U 任务分工 PoC）：新增**默认关闭**的 Team Worker 直投分支。
+ *   - 仅当 cfg.teamRoute === true 且 outbox 文件显式带 `- 路由: team` + `- worker: <name>` 时，
+ *     用 `ctx.get('agentTeams').sendMessage(leadAgent, {target: workerName, ...})` 按名字直投；
+ *     `to-U-*` 常规回函、`to-A-*` 自动派单、崩溃简报等旧路径不变。
+ *   - 失败（team 服务/lead 不存活/成员不存在/发送异常）回退原 U followup；仍失败则保留原件重试，
+ *     不静默丢。team 分支不写 dispatch ledger、不改变 `session-map` 槽位。
+ *   - lead 槽位默认取 session-map 的 `U`；worker 名必须 lower-kebab 且不可为 `lead`。
+ *   - 回滚：cordis.patch.yml 设 `teamRoute: false` 或删该项后重启宿主。
  */
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -72,6 +81,10 @@ const DEFAULTS = {
   failRetryBackoffMs: [60000, 300000, 900000],
   /** 重投次数上限（不含首次投递）；达上限写明确告警并保留 failed/ 供人工。 */
   failRetryMax: 3,
+  /** v0.7.0：Team Worker 直投开关（默认关；显式路由头才触发）。 */
+  teamRoute: false,
+  /** Team Lead 所在槽位（默认 U）；仅 teamRoute=true 时使用。 */
+  teamLeadSlot: 'U',
 }
 
 
@@ -105,6 +118,40 @@ export function parseAutoDispatchSlot (text) {
   const en = /(?:^|[\r\n])[\s>*_`-]*target\s*[*_`]*\s*[：:]\s*([BFIV])(?![A-Za-z0-9_])/iu.exec(src)
   if (en !== null) return { slot: en[1].toUpperCase(), field: 'target' }
   return null
+}
+
+/**
+ * v0.7.0 Team Worker 显式路由头解析（只读前 60 行，不猜正文）。
+ * 识别：
+ *   - 路由: team
+ *   - worker: <lower-kebab-name>
+ *   - taskId: <optional>
+ * 仅在 `- 路由: team` 与实际 worker 同时存在时返回 {worker, taskId}；否则 null。
+ */
+export function parseTeammateRoute (text) {
+  const src = String(text === undefined || text === null ? '' : text)
+  const lines = src.split(/\r?\n/u).slice(0, 60)
+  let isTeam = false
+  let worker = null
+  let taskId = null
+  let routeCount = 0
+  let workerCount = 0
+  let taskCount = 0
+  for (const raw of lines) {
+    const line = raw.trim()
+    // 只解析头部块：第一个代码围栏之后都是回函摘录，绝不能把摘录里的文本当路由头。
+    // 这修复了 a2u 摘录注入（D03/D04/D05）：关闭开关时摘录里的路由头不得生效。
+    if (/^```/u.test(line)) break
+    if (/^-\s*(?:路由|route)\s*[:：]\s*team\s*$/iu.test(line)) { isTeam = true; routeCount += 1 }
+    const wm = /^-\s*(?:worker|workerName)\s*[:：]\s*`?([^\s`]+)`?\s*$/u.exec(line)
+    if (wm !== null) { worker = wm[1]; workerCount += 1 }
+    const tm = /^-\s*taskId\s*[:：]\s*`?([^\s`]+)`?\s*$/u.exec(line)
+    if (tm !== null) { taskId = tm[1]; taskCount += 1 }
+  }
+  // 头部必须唯一；重复/冲突一律 fail-closed，避免后写覆盖先写。
+  if (!isTeam || routeCount !== 1 || workerCount !== 1 || taskCount > 1) return null
+  if (worker.length > 64 || !/^(?!lead$)[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(worker)) return null
+  return { worker, taskId }
 }
 
 /** P5：`to-A-<taskId>.md` 的 taskId（不含扩展名）；非该形状返回 null。 */
@@ -286,6 +333,8 @@ export async function wakeViaFramework(ctx, targetId, slot = '') {
 
 export function apply(ctx, config = {}) {
   const cfg = { ...DEFAULTS, ...(config || {}) }
+  /** v0.7.0：延迟取 Agent Teams 服务；不放进 inject，避免无 Agent Teams 的 profile 启动失败。 */
+  const teamServiceOf = () => { try { return ctx.get('agentTeams') } catch (e) { return undefined } }
   const BASE = cfg.base
   const DIR = {
     outbox: join(BASE, 'outbox'),
@@ -301,7 +350,7 @@ export function apply(ctx, config = {}) {
   const LEDGER = join(DIR.state, 'dispatch-ledger.json')
   const state = {
     startedAt: new Date().toISOString(),
-    plugin: name + '@0.6.1',
+    plugin: name + '@0.7.0',
     base: BASE,
     crashSlot: cfg.crashSlot,
     crashQuietMs: cfg.crashQuietMs,
@@ -1009,6 +1058,15 @@ export function apply(ctx, config = {}) {
       if (m === null) continue
       const body = readIfExists(join(DIR.outbox, fname))
       if (!body) continue
+      // v0.7.0：Team Worker 显式路由头优先；仅纯文本（无附件块）且服务/lead 槽都在时交给异步 teamTick，正常 U 路径不投。
+      if (cfg.teamRoute === true && parseTeammateRoute(body) !== null && parseAttachmentBlock(body).attachments.length === 0) {
+        const teamSvc = teamServiceOf()
+        const leadSlotId = slots[cfg.teamLeadSlot || 'U']
+        if (teamSvc !== undefined && typeof teamSvc.sendMessage === 'function' && typeof leadSlotId === 'string' && leadSlotId !== '') {
+          continue
+        }
+        // 没有 team 服务/lead 槽 ⇒ 维持原 U 路径（fallback，不丢件）。
+      }
       // iso-mention-r1：**只改 to-ISO 分支** —— 正文路径变一句 @ 文字链，1 个 text block、0 附件、0 attachments 注释块。
       // 其它槽位仍走 P1-1 附件卡片路径，行为不变。
       const isIso = m[1].toUpperCase() === 'ISO'
@@ -1301,6 +1359,93 @@ export function apply(ctx, config = {}) {
     } catch (e) { state.lastError = 'receipts-sync :: ' + (e && e.message) }
   }
 
+  // ── v0.7.0 Team Worker 直投（异步；仅显式路由头 + teamRoute=true） ───────────────
+  // 为什么单独 teamTick：agentTeams.sendMessage 是异步 API，而原 tick 为同步函数；
+  // 这里只负责带显式路由头的文件，成功/失败都写收据并 park 原件；失败回退 U followup。
+  const teamInFlight = new Set()
+  const teamRetries = new Map()
+  const runTeamDelivery = async (fname, body, route, team, leadId, leadAgent) => {
+    try {
+      const workerMessage = '[A 回函直投 · 非用户决策/U 验收]\n' + body
+      await team.sendMessage(leadAgent, {
+        target: route.worker,
+        content: [{ type: 'text', text: workerMessage }],
+        signal: new AbortController().signal,
+      })
+      writeReceipt('outbox-' + fname, 'SENT -> team:' + route.worker + ' sha256=' + fileSha(join(DIR.outbox, fname))
+        + ' taskId=' + String(route.taskId || '-') + '\n')
+      state.teamSent = (state.teamSent || 0) + 1
+      teamRetries.delete(fname)
+      const parked = parkFile(DIR.outbox, fname, DIR.sent)
+      logLine('TEAM-SENT ' + fname + ' -> ' + route.worker + ' taskId=' + String(route.taskId || '-') + ' lead=' + leadId + (parked ? '' : ' PARK-FAIL'))
+      step('team-sent ' + fname + ' -> ' + route.worker)
+      return
+    } catch (e) {
+      const reason = e && e.code ? String(e.code) + ':' + String(e.message || '') : (e && e.message ? String(e.message) : String(e))
+      state.teamFails = (state.teamFails || 0) + 1
+      logLine('TEAM-FAIL ' + fname + ' worker=' + route.worker + ' :: ' + reason + ' -> fallback U')
+      let fb = { ok: false, reason: 'no-live-lead' }
+      try {
+        const uAgent = ctx.agents.get(leadId)
+        if (uAgent !== undefined) {
+          const mid = stableMessageIdOf('outbox', fname, leadId, body)
+          fb = deliver(leadId, body, mid)
+        }
+      } catch (fe) { fb = { ok: false, reason: 'fallback-threw:' + String(fe && fe.message ? fe.message : fe) } }
+      if (fb.ok) {
+        writeReceipt('outbox-' + fname, 'SENT -> U(fallback) sha256=' + fileSha(join(DIR.outbox, fname)) + ' worker=' + route.worker + '\n')
+        state.teamFallbacks = (state.teamFallbacks || 0) + 1
+        teamRetries.delete(fname)
+        const parked = parkFile(DIR.outbox, fname, DIR.sent)
+        logLine('TEAM-FALLBACK-U ' + fname + ' worker=' + route.worker + (parked ? '' : ' PARK-FAIL'))
+        step('team-fallback-u ' + fname)
+      } else {
+        const n = (teamRetries.get(fname) || 0) + 1
+        teamRetries.set(fname, n)
+        state.teamRetries = (state.teamRetries || 0) + 1
+        logLine('TEAM-RETRY(' + n + ') ' + fname + ' :: team=' + reason + ' / fallback=' + String(fb.reason))
+        if (n >= cfg.maxRetry) {
+          writeReceipt('outbox-' + fname, 'FAIL team-route-fallback team=' + reason + ' fallback=' + String(fb.reason) + '\n')
+          state.teamFailed = (state.teamFailed || 0) + 1
+          parkFile(DIR.outbox, fname, DIR.failed)
+          logLine('TEAM-GIVEUP ' + fname + ' :: team=' + reason + ' / fallback=' + String(fb.reason))
+          step('team-giveup ' + fname)
+        }
+      }
+    } finally {
+      teamInFlight.delete(fname)
+    }
+  }
+
+  const teamTick = () => {
+    if (cfg.teamRoute !== true) return
+    let map = {}
+    try { map = JSON.parse(readIfExists(MAP) || '{}') } catch (e) { map = {} }
+    const slots = (map && map.slots) || {}
+    const leadId = slots[cfg.teamLeadSlot || 'U']
+    if (typeof leadId !== 'string' || leadId === '') return
+    const team = teamServiceOf()
+    if (team === undefined || typeof team.sendMessage !== 'function') return
+    const leadAgent = ctx.agents.get(leadId)
+    if (leadAgent === undefined) {
+      state.teamWaitLead = (state.teamWaitLead || 0) + 1
+      return
+    }
+    for (const f of listFiles(DIR.outbox)) {
+      const fname = f.name
+      if (teamInFlight.has(fname)) continue
+      if (done.has('outbox-' + fname) || done.has(fname)) continue
+      const body = readIfExists(join(DIR.outbox, fname))
+      if (!body) continue
+      const route = parseTeammateRoute(body)
+      if (route === null) continue
+      // 带附件块的文件继续走原 U 附件路径；Team 路由只处理纯文本回函。
+      if (parseAttachmentBlock(body).attachments.length > 0) continue
+      teamInFlight.add(fname)
+      void runTeamDelivery(fname, body, route, team, leadId, leadAgent)
+    }
+  }
+
   const safeTick = () => {
     if (inTick) { state.skippedTickOverlap = (state.skippedTickOverlap || 0) + 1; return }
     inTick = true
@@ -1308,6 +1453,7 @@ export function apply(ctx, config = {}) {
     // 本轮就会把已经投过的件再投一遍（干跑场景 14 抓到的就是这个 —— 只放在 finally 里不够）。
     syncReceipts()
     try { tick() } catch (e) { try { logLine('TICK-THREW :: ' + (e && e.message)) } catch (_) {} }
+    try { teamTick() } catch (e) { try { logLine('TEAM-TICK-THREW :: ' + (e && e.message)) } catch (_) {} }
     // tick 之后补扫一次（本次 tick 自己写的收据也并进来，保证下一轮判重是最新的）
     finally { syncReceipts(); inTick = false }
   }

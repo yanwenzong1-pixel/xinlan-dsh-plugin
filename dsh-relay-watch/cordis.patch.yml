@@ -8,6 +8,9 @@
       config:
         base: '<protocol-dir>'
         self: 'A'
+        # 2026-12-23 U 任务分工 PoC：Team Worker 直投（默认关；回滚设 false 或删本项后重启）
+        teamRoute: true
+        teamLeadSlot: 'U'
         pollMs: 5000
         maxRetry: 6
         autoWake: true
