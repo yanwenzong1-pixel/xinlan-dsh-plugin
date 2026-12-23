@@ -1,6 +1,6 @@
 {
   "name": "@dsh-external/dsh-dialogue-alert-message",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Monitor DSH dialogue execution states, alert on forced interruptions (tool error / forced cancel / session eviction / host restart) with per-level sounds, and show DeepSeek account usage (count/balance) in the sidebar; v0.3.0 adds a read-only running-session queue overview popover opened by clicking the sidebar status line; v0.3.1 keeps it persistent: only the status line toggles it (outside clicks and Esc do not close it)",
   "private": true,
   "type": "module",

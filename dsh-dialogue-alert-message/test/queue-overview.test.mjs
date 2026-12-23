@@ -17,6 +17,7 @@ import {
   QUEUE_OVERVIEW_ERROR_TEXT,
   QUEUE_OVERVIEW_EMPTY_TEXT,
   QUEUE_OVERVIEW_QUEUED_LABEL,
+  QUEUE_OVERVIEW_RUNNING_LABEL,
   buildQueueOverview,
   queuedCountOf,
   queuedTextOf,
@@ -218,16 +219,18 @@ test('Q7 规模与性能：2000 个会话成员 / 400 个运行中，单次折�
   assert.ok(elapsed < 100, `折叠 2000 成员耗时过高：${elapsed.toFixed(2)}ms`)
 })
 
-test('Q8 文案常量与排队标签逐字锁定（计数非法一律 0，不出现 NaN/undefined）', () => {
+test('Q8 文案常量与徽标文案逐字锁定（v0.3.2：排队 0 → 运行中；>0 → 排队 N；非法计数按 0）', () => {
   assert.equal(QUEUE_OVERVIEW_TITLE, '运行中会话')
   assert.equal(QUEUE_OVERVIEW_LOADING_TEXT, '正在读取会话状态…')
   assert.equal(QUEUE_OVERVIEW_ERROR_TEXT, '会话状态暂不可用')
   assert.equal(QUEUE_OVERVIEW_EMPTY_TEXT, '暂无运行中的会话')
   assert.equal(QUEUE_OVERVIEW_QUEUED_LABEL, '排队')
-  assert.equal(queuedTextOf(0), '排队 0')
+  assert.equal(QUEUE_OVERVIEW_RUNNING_LABEL, '运行中')
+  assert.equal(queuedTextOf(0), '运行中')
   assert.equal(queuedTextOf(7), '排队 7')
   assert.equal(queuedTextOf(12345), '排队 12345')
+  assert.equal(queuedTextOf(0.9), '运行中', '不足 1 的非法小数按 0 处理，不显示「排队 0」')
   for (const bad of [NaN, -1, -0.5, Infinity, undefined, null, '3']) {
-    assert.equal(queuedTextOf(bad), '排队 0', 'bad=' + String(bad))
+    assert.equal(queuedTextOf(bad), '运行中', 'bad=' + String(bad))
   }
 })

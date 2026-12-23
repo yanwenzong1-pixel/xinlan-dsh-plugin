@@ -357,12 +357,12 @@ async function runHarness(browser) {
   const dEmpty = await readDyn()
   await setDyn([{ id: 'd1', title: '动态会话' }, { id: 'd2', title: '第二个' }], [], { d1: 2, d2: 0 })
   const dTwo = await readDyn()
-  check('H15 队列数量动态变化：0→3→1 实时刷新；运行态消失→空态；新运行会话出现→行出现（组内顺序稳定）',
-    d0.rows.length === 1 && d0.rows[0][1] === 0 && d0.rows[0][2].includes('排队 0') &&
+  check('H15 队列数量动态变化：0→3→1 实时刷新（0 显示「运行中」、>0 显示「排队 N」）；运行态消失→空态；新运行会话出现→行出现（组内顺序稳定）',
+    d0.rows.length === 1 && d0.rows[0][1] === 0 && d0.rows[0][2].includes('运行中') && !d0.rows[0][2].includes('排队') &&
     d3.rows.length === 1 && d3.rows[0][1] === 3 && d3.rows[0][2].includes('排队 3') &&
     d1.rows.length === 1 && d1.rows[0][1] === 1 && d1.rows[0][2].includes('排队 1') &&
     dEmpty.empty === 'empty' && dEmpty.rows.length === 0 &&
-    dTwo.rows.length === 2 && dTwo.rows[0][0] === 'd1' && dTwo.rows[0][1] === 2 && dTwo.rows[1][0] === 'd2',
+    dTwo.rows.length === 2 && dTwo.rows[0][0] === 'd1' && dTwo.rows[0][1] === 2 && dTwo.rows[1][0] === 'd2' && dTwo.rows[1][2].includes('运行中') && !dTwo.rows[1][2].includes('排队'),
     JSON.stringify({ d0: d0.rows, d3: d3.rows, dEmpty: dEmpty, dTwo: dTwo.rows }))
 
   // 大量数据性能：40 工作区 × 50 会话，400 个运行中，每个排队 2
@@ -483,8 +483,8 @@ async function runLive(browser) {
     info.rect.x >= 0 && info.rect.y >= 0 && info.rect.x + info.rect.w <= info.viewport.w && info.rect.y + info.rect.h <= info.viewport.h &&
     info.header === '运行中会话',
     JSON.stringify({ rect: info.rect, trigger: info.trigger, header: info.header }))
-  check('L3 真机数据自洽：每行有 data-dsh-queue-row / data-dsh-queue-count，徽标文本以「排队 N」结尾，行在分组内；只读（弹窗内无按钮/链接）',
-    info.rows.every((row) => row.group !== null && row.text.endsWith(`排队 ${row.count}`)) &&
+  check('L3 真机数据自洽：每行有 data-dsh-queue-row / data-dsh-queue-count，排队 0 显示「运行中」、>0 以「排队 N」结尾，行在分组内；只读（弹窗内无按钮/链接）',
+    info.rows.every((row) => row.group !== null && (row.count > 0 ? row.text.endsWith(`排队 ${row.count}`) : row.text.endsWith('运行中') && !row.text.includes('排队'))) &&
     info.groups.length > 0 && info.hasButtonsInPanel === 0 &&
     (info.state === null || info.state === 'empty'),
     JSON.stringify({ rows: info.rows.slice(0, 5), groups: info.groups.length, state: info.state }))

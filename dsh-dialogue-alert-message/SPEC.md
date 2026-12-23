@@ -143,8 +143,8 @@ v0.3.0 扩展**不新增** RPC / HTTP / push topic：会话与工作区数据只
   - `loading`：单行「正在读取会话状态…」；
   - `error`：单行「会话状态暂不可用」（不显示可能过期的行）；
   - 空态：单行「暂无运行中的会话」；
-  - 就绪：按工作区分组。组头 = 工作区名（`title` → 路径末段 → `workspaceId`；单行省略）；组内每行 = 会话名（`displayTitle` → `title` → `sessionId`；单行 `nowrap` + `ellipsis`）+ 右侧排队徽标 `排队 {queued}`（`queued = inbox['next-turn'].length`，0 也显示 `排队 0`，数字 `tabular-nums`，非法值按 0）。
-  - 行 DOM：`data-dsh-queue-row="<sessionId>"`、`data-dsh-queue-count="<queued>"`、`aria-label="<会话名>，排队 <queued> 个任务"`；
+  - 就绪：按工作区分组。组头 = 工作区名（`title` → 路径末段 → `workspaceId`；单行省略）；组内每行 = 会话名（`displayTitle` → `title` → `sessionId`；单行 `nowrap` + `ellipsis`）+ 右侧徽标（v0.3.2 用户指令）：`queued > 0` 显示 `排队 {queued}`；`queued === 0` 显示 `运行中`（**不再显示「排队 0」**）。`queued = inbox['next-turn'].length`，数字 `tabular-nums`，非法/负值按 0（即显示「运行中」）。
+  - 行 DOM：`data-dsh-queue-row="<sessionId>"`、`data-dsh-queue-count="<queued>"`；`aria-label` 与徽标同分支：`queued > 0` → `<会话名>，排队 <queued> 个任务`，`queued === 0` → `<会话名>，运行中`；
     组：`data-dsh-queue-group="<workspaceId>"`；状态节点：`data-dsh-queue-state="loading|error|empty"`；
     面板：`data-dsh-queue-overview="panel"`、`role="dialog"`、`aria-label="运行中会话队列概览"`、`id="dsh-queue-overview"`。
 - 尺寸与定位：`position: fixed`（portal 到 `body`，不被侧栏裁剪）；宽 `288px`（视口更窄时按左右各 8px 夹取，最小 160px）；
@@ -163,7 +163,7 @@ v0.3.0 扩展**不新增** RPC / HTTP / push topic：会话与工作区数据只
 - **打开态事件驱动**：只用两个既有 hook 读快照；无轮询、无 `setInterval`/`setTimeout`、无 fetch；仅当快照引用变化时重渲染。
 - **折叠开销**：纯函数 `buildQueueOverview` 单次 O(Σ `workspace.sessionIds`)（`Set` 去重，不扫全量会话表与未归属会话）；
   组件侧 `useMemo` 以 `[sessions, workspaces]` 引用为依赖；仅渲染运行中会话行；行级无状态。
-- **规模**：400 个运行中会话 / 40 个工作区时，打开至 400 行渲染完成实测约 60ms（目标阈值 `< 1500ms`）；
+- **规模**：400 个运行中会话 / 40 个工作区时，打开至 400 行渲染完成实测约 61ms（目标阈值 `< 1500ms`）；
   弹窗高度上限 320px（内部滚动），不撑破视口；2000 个会话成员的纯折叠实测约 11ms（阈值 `< 100ms`，单测 Q7）；
   打开后空闲 700ms 内 hook 调用数/fetch 数不增长（无轮询，E2E H7）。
 - **生命周期**：弹窗内 effect 仅保留 resize/scroll 定位监听并在 cleanup 移除；不注册外部点击/Esc 关闭监听（常驻）；hooks 随组件卸载释放；
@@ -200,10 +200,10 @@ v0.3.0 扩展**不新增** RPC / HTTP / push topic：会话与工作区数据只
 - [ ] `node --test test/` 全绿（当前 **91 例**：既有 74 例 + 新增纯函数 `queue-overview` 8 例 + 客户端接线 `queue-overview-wiring` 9 例；覆盖用量统计/状态栏文案/底部空间判定/中断分类/报警回放/宿主链路/产物形状/loader 隔离拓扑，以及本扩展的折叠口径与接线）
 - [ ] `node integration-check.mjs` 全 PASS（宿主 5 场景不变）
 - [ ] 确定性组件 E2E：`node scripts/e2e-queue-overview.mjs` **19/19**（真实 Chromium + React 18 UMD + 构建产物 `lib/client.js`；覆盖打开、再次点击关闭、点击外部/Esc **不关闭**（常驻）、弹窗内点击不关闭、只有触发器能关、空态、加载态、错误态、队列数量 0→3→1 动态变化、400 行/40 工作区性能、关闭态零订阅/零请求、紧凑图标触发器、触发器 title 抑制、单行省略、portal 与定位）
-- [ ] 真机冒烟：`node scripts/e2e-queue-overview.mjs --live` **8/8**（dev 3090 只读：触发器存在、点击打开、再点关闭、点外/Esc **不关闭**（常驻）、再次点击触发器关闭、弹窗内点击不关闭、portal/定位/宽 288/在视口内、行与 `排队 N` 徽标自洽、弹窗内无按钮/链接、无本插件 JS 错误、打开 < 1500ms）
-- [ ] 本次真机读数（v0.3.1，2026-12-23 22:34）：2 个工作区分组、多个运行中会话（首行示例 `⌛️-20-待办维护 排队 14`）；打开至弹窗可见约 53ms；弹窗 portal 到 `body`、宽 288、高 176、位于触发器上方 8px、未超出视口
+- [ ] 真机冒烟：`node scripts/e2e-queue-overview.mjs --live` **8/8**（dev 3090 只读：触发器存在、点击打开、再点关闭、点外/Esc **不关闭**（常驻）、再次点击触发器关闭、弹窗内点击不关闭、portal/定位/宽 288/在视口内、行徽标自洽（**排队 0 → 运行中；>0 → 排队 N**）、弹窗内无按钮/链接、无本插件 JS 错误、打开 < 1500ms）
+- [ ] 本次真机读数（v0.3.1，2026-12-23 22:34）：多个工作区分组、多个运行中会话（首行示例 `💬-14-用户决策 排队 1`）；打开至弹窗可见约 57ms；弹窗 portal 到 `body`、宽 288、高 320（上限，行多时内部滚动）、位于触发器上方 8px、未超出视口
 - [ ] 打开态触发器 `title` 为空、关闭后恢复；`aria-expanded`/`aria-haspopup="dialog"`/`aria-controls` 正确；关闭态无弹窗 DOM、无 `useSessions`/`useWorkspaces` 调用、无新增请求（E2E H1/H3/H6/H7/H8）
-- [ ] 性能：2000 个会话成员的纯折叠实测约 11ms（阈值 < 100ms，单测 Q7）；400 行打开实测约 60ms（阈值 < 1500ms，E2E H16）；空闲 700ms 无轮询增长（H7）
+- [ ] 性能：2000 个会话成员的纯折叠实测约 11ms（阈值 < 100ms，单测 Q7）；400 行打开实测约 61ms（阈值 < 1500ms，E2E H16）；空闲 700ms 无轮询增长（H7）
 - [ ] 既有验收保持：`dev_reload_package` 后 fiber active，`/api/usage` 返回 `{ok:true,data:{...}}`（本次为纯客户端扩展，宿主代码与 `/api/usage`、`/api/status` 未改）
 - [ ] `/api/status` 行为不变
 - [ ] 浏览器硬刷新（Ctrl+F5）后状态栏显示精确文案、数字 tabular-nums、余额失败时 `--`
@@ -214,6 +214,7 @@ v0.3.0 扩展**不新增** RPC / HTTP / push topic：会话与工作区数据只
 | 日期 | 版本 | 变更 |
 |---|---|---|
 | 2026-12-23 | v0.3.0 | **新增「运行中会话队列概览」只读小弹窗（用户参考图 2026-12-23 + 指令）**：宽态状态栏（全文/紧凑图标）改为 `<button>`，点击切换弹窗；按工作区分组列出所有工作区 `sessionIds` 中 `running === true` 的会话及 `inbox['next-turn'].length` 排队数；再次点击/外部 pointerdown/Esc（关闭并回焦）/切窄轨关闭；portal 到 body、触发器上方 8px、宽 288、max-height 320、z-index 300；DSH 主题 token 的 Shadcn/Tailwind 风格；数据全部来自既有 `useSessions`/`useWorkspaces` 快照（不新增 RPC/注入/轮询/存储），弹窗只在打开时挂载 ⇒ 关闭态零订阅/零请求/零渲染；文案与折叠逻辑下沉到零依赖叶子 `src/lib/queue-overview.ts`（8 例单测），客户端接线门禁 9 例，确定性组件 E2E 19 例 + 真机冒烟 8 例（27/27）。`node --test` 91/91，`integration-check.mjs` 全 PASS。详见 §2.1/§2.2/§4.2（交互已于 v0.3.1 按用户指令改为：点外部/Esc 不关闭、仅点击触发器和切窄轨才关闭） |
+| 2026-12-23 | v0.3.2 | **徽标文案调整（用户指令）**：行尾徽标 `queued === 0` 显示 **`运行中`**（不再显示「排队 0」）；`queued > 0` 仍显示 `排队 N`；`aria-label` 同分支（0 → `<会话名>，运行中`）。`queuedTextOf`（叶子）+ 常量 `QUEUE_OVERVIEW_RUNNING_LABEL` 唯一给出；单测 Q8、E2E H15/L3、接线 W1 同步更新；`node --test` 91/91、E2E 27/27 复跑通过 |
 | 2026-12-23 | v0.3.1 | **交互调整（用户指令）**：只有点击 message（触发器）才打开/关闭弹窗；点击弹窗与触发器之外的任何位置**不再关闭**、按 Esc 也**不再关闭**（弹窗常驻）；仅切窄轨（触发器消失）自动关闭。移除 v0.3.0 的 pointerdown 外部关闭与 Esc 关闭监听/回焦逻辑；`setOverviewOpen` 仅两处触发器 toggle + 窄轨 false。接线门禁 W5、E2E H9–H11 / L6–L7 同步更新；`node --test` 91/91、E2E 27/27 复跑通过 |
 | 2026-10-25 | v0.2.4 | **修「http 换长链后余额数字消失」**：根因是宿主以 isolate fiber 装载插件，旧代码直读未 inject 的 `typertGateway` 抛 `cannot get property "typertGateway" without inject`，异常被 `apply` 兜底 catch 吞掉 ⇒ 推送之后的 5 条 Web API 路由与余额刷新定时器全部没有注册（客户端只剩 404，状态栏停在 `--`）。修复：gateway 改用 `ctx.get()` 惰性可选读取（网关/推送中心晚到自动接上）；publish 失败不提交变化签名、下个 tick 重试；整个推送块独立 try/catch，推送不可用绝不影响 Web API/余额/报警。客户端增加首拉 0/1/3/10s 退避重试；新增「loader 隔离拓扑」运行时回归用例（`test/host-loader-topology.test.mjs`）与产物形状断言 |
 | 2026-10-25 | v0.2.3-push | 514-ad2b 长连接改造：状态/用量/报警改由宿主 `publishGlobal` 推送、客户端 `ctx.connection.subscribe` 消费，1s 轮询降为 45s 兜底（余额数字消失即发生在本轮之后） |

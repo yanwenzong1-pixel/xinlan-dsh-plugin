@@ -5,7 +5,7 @@
 报警走本插件**自包含**通道（宿主内部队列 `/api/alarm` → 本插件客户端 WebAudio 发声 + ack），
 **不与其他任何插件交互**。
 
-- 当前版本：`0.3.1`（`package.json`；2026-12-23 新增「运行中会话队列概览」只读小弹窗 + 交互常驻调整：只有点击状态栏开关，点外部/Esc 不关闭；2026-10-25 修「http 换长链后余额数字消失」：宿主 isolate fiber 下直读未 inject 的 typertGateway 抛错被 apply 吞掉，Web API/余额定时器未注册）
+- 当前版本：`0.3.2`（`package.json`；2026-12-23 新增「运行中会话队列概览」只读小弹窗 + 交互常驻调整：只有点击状态栏开关，点外部/Esc 不关闭；徽标：排队 0 显示「运行中」、>0 显示「排队 N」；2026-10-25 修「http 换长链后余额数字消失」：宿主 isolate fiber 下直读未 inject 的 typertGateway 抛错被 apply 吞掉，Web API/余额定时器未注册）
 - 形态：宿主半 `src/index.ts` + 客户端半 `src/client/index.ts`（插槽 `sidebar.footer.action`，`order: 10`）
 - 配套文件：`SPEC.md`（设计说明）、`integration-check.mjs`（宿主全链路检查）
 - 客户端注入：`['slots', 'connection']`（`src/client/index.ts:41`）；v0.3.0 弹窗另用全局标准 props `useSessions` / `useWorkspaces`（不是 inject 服务，不新增包依赖）
@@ -79,7 +79,7 @@
 - **触发**：宽态状态栏（全文，或空间不足时的紧凑图标）是 `<button>`——点击 / Enter / Space 打开弹窗，再次点击关闭；
   **这是唯一开关（v0.3.1 用户指令）**：点击弹窗与触发器之外的任何位置、按 `Esc` 都**不关闭**（弹窗常驻）；
   只有状态栏切到窄轨（触发器消失）才自动关闭、且回到宽态不自动重开。窄轨（`wide=false`）的图标按钮仍只负责「展开侧边栏」，行为不变。
-- **内容**：按工作区分组列出**所有工作区 `sessionIds` 里 `running === true`** 的会话；每行 = 会话名 + `排队 {N}`
+- **内容**：按工作区分组列出**所有工作区 `sessionIds` 里 `running === true`** 的会话；每行 = 会话名 + 徽标（`N > 0` 显示 `排队 N`；`N = 0` 显示 `运行中`，不再显示「排队 0」，v0.3.2）
   （`N = inbox['next-turn'].length`；`next-step` 是本轮内注入输入，不计）。空态「暂无运行中的会话」、
   加载态「正在读取会话状态…」、错误态「会话状态暂不可用」。弹窗**只读**：没有可点击的行/按钮，不写队列、不控制会话。
 - **数据源**：客户端全局标准 props `useSessions`（`SessionListState`：`byId[].running` / `displayTitle` / `projectionsBySession[].values.inbox`）
@@ -87,7 +87,7 @@
   会话运行态与 `inbox` 投影都是 DSH 既有快照/control stream 的既有推送。折叠口径写在零依赖叶子
   `src/lib/queue-overview.ts` 的 `buildQueueOverview`（8 例单测），客户端不另抄一份。
 - **性能与资源**：弹窗组件只在打开时挂载 ⇒ 关闭态**零订阅**（不调用 `useSessions`/`useWorkspaces`）、零弹窗 DOM、零监听、零请求；
-  打开态只有两个既有 hook + `useMemo` 折叠，无轮询/定时器；仅渲染运行中会话行。400 行 / 40 工作区打开实测约 60ms；
+  打开态只有两个既有 hook + `useMemo` 折叠，无轮询/定时器；仅渲染运行中会话行。400 行 / 40 工作区打开实测约 61ms；
   2000 个会话成员的纯折叠约 11ms。弹窗 `position: fixed` portal 到 `body`（不被侧栏裁剪）、宽 288px、最大高 320px 内部滚动、
   默认在触发器上方 8px、`z-index: 300`；样式全部走 DSH 主题 token（Shadcn/Tailwind 风格的极简面/细边/胶囊徽标）。
 - **hover 策略**：关闭时保留原有原生 `title` 悬浮提示并追加「点击查看运行中会话队列」；打开时移除 `title`，避免原生 tooltip 与弹窗同时出现；
@@ -279,6 +279,8 @@ factory 签名、工厂尾）。前置条件：`-Checkout` 指向的 DSH 源码 
     真机冒烟只读验证真实数据路径。`scripts/e2e-queue-overview.mjs` 依赖 `PW_PATH`/`DSH_CHECKOUT`（`--live` 另需 `DSH_AUTH_HELPER`）。
 12. **弹窗常驻语义（v0.3.1 用户指令）**：只有点击状态栏触发器能开关；点击其它位置与按 Esc 都不关闭；不注册任何 document 级关闭监听。
     唯一的非点击关闭是侧栏切到窄轨（触发器消失）。改交互要同步改 SPEC §4.2.2、接线门禁 W5、E2E H9–H11/L6–L7。
+13. **徽标文案（v0.3.2 用户指令）**：行尾 `queued === 0` 显示「运行中」，`queued > 0` 显示「排队 N」，由叶子 `queuedTextOf` 唯一给出；
+    `aria-label` 同分支。改文案要同步改 `queue-overview.ts`、单测 Q8、E2E H15/L3（不要只改客户端字符串）。
 
 ## 十、依赖与许可
 

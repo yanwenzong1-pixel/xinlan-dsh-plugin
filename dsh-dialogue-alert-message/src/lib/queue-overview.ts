@@ -21,6 +21,8 @@ export const QUEUE_OVERVIEW_LOADING_TEXT = '正在读取会话状态…'
 export const QUEUE_OVERVIEW_ERROR_TEXT = '会话状态暂不可用'
 export const QUEUE_OVERVIEW_EMPTY_TEXT = '暂无运行中的会话'
 export const QUEUE_OVERVIEW_QUEUED_LABEL = '排队'
+/** 排队数为 0 时行尾徽标文案（v0.3.2 用户指令：不要显示「排队 0」）。 */
+export const QUEUE_OVERVIEW_RUNNING_LABEL = '运行中'
 
 export type QueueOverviewState = 'loading' | 'error' | 'ready'
 
@@ -108,10 +110,13 @@ export function queuedCountOf(inbox: unknown): number {
   return Array.isArray(nextTurn) ? nextTurn.length : 0
 }
 
-/** 行内排队标签（固定文案 `排队 N`）；非法计数一律按 0。 */
+/**
+ * 行尾徽标文案（v0.3.2 用户指令）：`queued > 0` → `排队 N`；`queued === 0`（含非法/负值）→ `运行中`。
+ * 非法计数按 0 处理（绝不 NaN/负数）。
+ */
 export function queuedTextOf(count: unknown): string {
   const numeric = typeof count === 'number' && Number.isFinite(count) && count > 0 ? Math.floor(count) : 0
-  return `${QUEUE_OVERVIEW_QUEUED_LABEL} ${numeric}`
+  return numeric > 0 ? `${QUEUE_OVERVIEW_QUEUED_LABEL} ${numeric}` : QUEUE_OVERVIEW_RUNNING_LABEL
 }
 
 /**

@@ -99,6 +99,8 @@ window.__ModuleLoader__.load({
 		const QUEUE_OVERVIEW_ERROR_TEXT = "会话状态暂不可用";
 		const QUEUE_OVERVIEW_EMPTY_TEXT = "暂无运行中的会话";
 		const QUEUE_OVERVIEW_QUEUED_LABEL = "排队";
+		/** 排队数为 0 时行尾徽标文案（v0.3.2 用户指令：不要显示「排队 0」）。 */
+		const QUEUE_OVERVIEW_RUNNING_LABEL = "运行中";
 		const isRecord = (value) => typeof value === "object" && value !== null;
 		const cleanText = (value) => typeof value === "string" ? value.trim() : "";
 		/** 路径末段（兼容 `/` 与 `\`，忽略末尾分隔符）；取不出返回空串。 */
@@ -119,9 +121,13 @@ window.__ModuleLoader__.load({
 			const nextTurn = inbox["next-turn"];
 			return Array.isArray(nextTurn) ? nextTurn.length : 0;
 		}
-		/** 行内排队标签（固定文案 `排队 N`）；非法计数一律按 0。 */
+		/**
+		* 行尾徽标文案（v0.3.2 用户指令）：`queued > 0` → `排队 N`；`queued === 0`（含非法/负值）→ `运行中`。
+		* 非法计数按 0 处理（绝不 NaN/负数）。
+		*/
 		function queuedTextOf(count) {
-			return `${QUEUE_OVERVIEW_QUEUED_LABEL} ${typeof count === "number" && Number.isFinite(count) && count > 0 ? Math.floor(count) : 0}`;
+			const numeric = typeof count === "number" && Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+			return numeric > 0 ? `${QUEUE_OVERVIEW_QUEUED_LABEL} ${numeric}` : QUEUE_OVERVIEW_RUNNING_LABEL;
 		}
 		/**
 		* 把两个已有快照折叠成小弹窗要展示的分组列表。
@@ -360,7 +366,7 @@ window.__ModuleLoader__.load({
 				key: session.sessionId,
 				"data-dsh-queue-row": session.sessionId,
 				"data-dsh-queue-count": session.queued,
-				"aria-label": `${session.name}，排队 ${session.queued} 个任务`,
+				"aria-label": session.queued > 0 ? `${session.name}，排队 ${session.queued} 个任务` : `${session.name}，${QUEUE_OVERVIEW_RUNNING_LABEL}`,
 				style: {
 					display: "flex",
 					alignItems: "center",

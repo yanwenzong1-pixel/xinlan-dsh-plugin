@@ -48,7 +48,7 @@ test('W1 新组件只从纯函数叶子取口径与文案（不得在客户端�
   assert.match(rawSource, /from '\.\.\/lib\/queue-overview\.js'/, 'must import the pure leaf (protocol/tsdown resolves the built .js)')
   for (const symbol of [
     'buildQueueOverview', 'queuedTextOf',
-    'QUEUE_OVERVIEW_TITLE', 'QUEUE_OVERVIEW_LOADING_TEXT', 'QUEUE_OVERVIEW_ERROR_TEXT', 'QUEUE_OVERVIEW_EMPTY_TEXT',
+    'QUEUE_OVERVIEW_TITLE', 'QUEUE_OVERVIEW_LOADING_TEXT', 'QUEUE_OVERVIEW_ERROR_TEXT', 'QUEUE_OVERVIEW_EMPTY_TEXT', 'QUEUE_OVERVIEW_RUNNING_LABEL',
   ]) {
     assert.match(rawSource, new RegExp(symbol), `client must use ${symbol} from the leaf`)
   }

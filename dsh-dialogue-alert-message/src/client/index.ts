@@ -31,6 +31,7 @@ import {
   QUEUE_OVERVIEW_LOADING_TEXT,
   QUEUE_OVERVIEW_ERROR_TEXT,
   QUEUE_OVERVIEW_EMPTY_TEXT,
+  QUEUE_OVERVIEW_RUNNING_LABEL,
 } from '../lib/queue-overview.js'
 import type { QueueOverview } from '../lib/queue-overview.js'
 
@@ -278,7 +279,10 @@ function QueueOverviewSurface({ overview, anchorRef }: QueueOverviewSurfaceProps
                 key: session.sessionId,
                 'data-dsh-queue-row': session.sessionId,
                 'data-dsh-queue-count': session.queued,
-                'aria-label': `${session.name}，排队 ${session.queued} 个任务`,
+                // v0.3.2：排队 0 的徽标是「运行中」，无障碍标签同步分支，不能念成「排队 0 个任务」。
+                'aria-label': session.queued > 0
+                  ? `${session.name}，排队 ${session.queued} 个任务`
+                  : `${session.name}，${QUEUE_OVERVIEW_RUNNING_LABEL}`,
                 style: {
                   display: 'flex',
                   alignItems: 'center',

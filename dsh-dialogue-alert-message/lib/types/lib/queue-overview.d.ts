@@ -20,6 +20,8 @@ export declare const QUEUE_OVERVIEW_LOADING_TEXT = "\u6B63\u5728\u8BFB\u53D6\u4F
 export declare const QUEUE_OVERVIEW_ERROR_TEXT = "\u4F1A\u8BDD\u72B6\u6001\u6682\u4E0D\u53EF\u7528";
 export declare const QUEUE_OVERVIEW_EMPTY_TEXT = "\u6682\u65E0\u8FD0\u884C\u4E2D\u7684\u4F1A\u8BDD";
 export declare const QUEUE_OVERVIEW_QUEUED_LABEL = "\u6392\u961F";
+/** 排队数为 0 时行尾徽标文案（v0.3.2 用户指令：不要显示「排队 0」）。 */
+export declare const QUEUE_OVERVIEW_RUNNING_LABEL = "\u8FD0\u884C\u4E2D";
 export type QueueOverviewState = 'loading' | 'error' | 'ready';
 export interface QueueOverviewSession {
     readonly sessionId: string;
@@ -80,7 +82,10 @@ export interface QueueOverviewSources {
  * 任何非法输入返回 0（绝不 NaN、绝不抛错）。
  */
 export declare function queuedCountOf(inbox: unknown): number;
-/** 行内排队标签（固定文案 `排队 N`）；非法计数一律按 0。 */
+/**
+ * 行尾徽标文案（v0.3.2 用户指令）：`queued > 0` → `排队 N`；`queued === 0`（含非法/负值）→ `运行中`。
+ * 非法计数按 0 处理（绝不 NaN/负数）。
+ */
 export declare function queuedTextOf(count: unknown): string;
 /**
  * 把两个已有快照折叠成小弹窗要展示的分组列表。
