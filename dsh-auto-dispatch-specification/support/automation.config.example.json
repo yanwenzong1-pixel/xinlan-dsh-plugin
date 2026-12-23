@@ -23,6 +23,13 @@
     "checkout": "{{DSH_CHECKOUT}}",
     "version": "{{DSH_VERSION}}"
   },
+  "baseline": {
+    "freezeRoot": "{{FREEZE_ROOT}}",
+    "currentFile": "{{FREEZE_ROOT}}/CURRENT.json",
+    "requireApproval": true,
+    "guardIntervalMinutes": 5,
+    "note": "升级必须带 approvedBy + approvalRef；缺失时写入门禁 exit 非 0，不写 CURRENT"
+  },
   "slots": [
     { "id": "U", "title": "用户决策",     "cwd": "{{REPO_ROOT}}", "role": "用户入口（唯一入口，只与用户对接；不向执行槽位派单）" },
     { "id": "A", "title": "待办维护",     "cwd": "{{REPO_ROOT}}", "role": "调度点（默认发起方）" },

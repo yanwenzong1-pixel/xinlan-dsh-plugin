@@ -1,6 +1,6 @@
 ---
 name: y-automation-portable
-description: 把已跑通的「待办 → 派单 → 生产 → 发布 → 迁移」自动化链路复刻到新的 Windows DSH 环境。覆盖：前置检查 → 六步流程（填 automation.config.json / 备份 / 建槽位 / 中继与守护 / 发布链 / 冒烟派单）→ 槽位自定义（**默认 7 个对话**：用户决策 + 待办维护 + 2 生产 + 1 发布 + 1 崩溃报告 + 1 GitHub；扩展槽位按需追加）→ 凭据注入 → 版本跟随 → 故障排查 → 工作流纪律（禁止回合内 sleep、新任务默认入待办、收据才算送达、重启前后体检与通知、待办清单门禁）。当用户说「换机器复刻链路」「备份这套自动化」「新增/删除槽位」「跟 DSH 版本」时触发。
+description: 把已跑通的「待办 → 派单 → 生产 → 发布 → 迁移」自动化链路复刻到新的 Windows DSH 环境。覆盖：前置检查 → 六步流程（填 automation.config.json / 备份 / 建槽位 / 中继与守护 / 发布链 / 冒烟派单）→ 槽位自定义（**默认 7 个对话**：用户决策 + 待办维护 + 2 生产 + 1 发布 + 1 崩溃报告 + 1 GitHub；扩展槽位按需追加）→ 凭据注入 → 版本跟随 → 故障排查 → 基线快照与升级批准 → 工作流纪律（禁止回合内 sleep、新任务默认入待办、收据才算送达、重启前后体检与通知、待办清单门禁）。当用户说「换机器复刻链路」「备份这套自动化」「新增/删除槽位」「锁定/升级自动化基线」「跟 DSH 版本」时触发。
 ---
 # 自动化链路移植（y-automation-portable）
 
@@ -14,6 +14,7 @@ description: 把已跑通的「待办 → 派单 → 生产 → 发布 → 迁�
 - 要**备份**当前链路（协议目录、槽位表、计划任务、profile、版本记录）。
 - 要**新增或删除槽位**（会话角色），并让脚本以配置为准。
 - 要判断「现在这套东西跟 DSH 哪个版本绑定、能不能跟版」。
+- 要**锁定或升级自动化基线**（脚本/工具/配置/文档冻结，升级需用户批准；见 `docs/baseline-v-zdh-129.md`）。
 - 要确认**最新工作流纪律**（禁止回合内 sleep、新任务默认入待办、收据才算送达、重启前后体检与通知）有没有一起搬过去（见 §七）。
 
 不适用：只改某个插件的业务逻辑（去插件的开发流程）；发布单次改动上 8091（去发布技能）。
@@ -44,6 +45,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\automation-backup.ps
 ```
 
 判据：输出 `packaged files=<N> totalBytes=<B>`，`local/backups/` 出现 `backup-<时间戳>.zip` + 同名 `MANIFEST.json`；解压后用 MANIFEST 逐文件校验 `mismatches=0`。
+
+### ②.5 基线快照（迁移前先锁，迁移后核对）
+
+备份是"存档"，基线是"可校验的当前口径"，两者都要有。
+
+1. 迁移前：按 `docs/baseline-v-zdh-129.md` 锁定当前基线（`{{FREEZE_ROOT}}/CURRENT.json`），记录 `version / fileCount / totalBytes / treeSha256`。
+2. 升级基线必须有用户批准：`CURRENT.json` 含 `approvedBy` + `approvalRef`；缺批准 ⇒ 写入门禁 **exit 非 0**，不写 CURRENT。
+3. 迁移后：重算新环境基线，与迁移前快照逐项对照；差异必须有说明或批准。
+4. 回滚：`freeze-switch --version <上一版>`（写前自动备份 CURRENT）。
+
+判据：`CURRENT.json` 可解析且字段齐全；guard 巡检 `exit 0`；基线 treeSha256 与文档/记录一致。
 
 ### ③ 建槽位（先干跑）
 

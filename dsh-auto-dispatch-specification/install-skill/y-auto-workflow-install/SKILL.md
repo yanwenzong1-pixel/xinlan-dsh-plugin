@@ -110,8 +110,20 @@ node <repo>\scripts\init-slots.mjs --dry-run        # 再干跑应全 skip
 
 - 注册计划任务：broker / dispatch / 端口保活 / host-kill-audit（命名以 `DSH*` 开头便于清理）。
 - 隐藏控制台壳用 `wscript`；**壳内命令文本只用 `-Command`，不要用 `-File`**（部分组合下 `-File` 不报错也不执行）。
+- **基线批准门禁在位**：基线升级必须带 approval 文件（含回函路径 + 台账原文 + sha256）；缺失时 `freeze-switch` **exit 非 0 且不写 CURRENT**；事后审计发现无批准记录 ⇒ 告警。
+- 基线漂移 guard 每 5 分钟巡检；旧强制集自动恢复，扩展面只告警不自动回滚。
 
-判据：`Get-ScheduledTask -TaskName 'DSH*' | Format-Table TaskName,State` 全 Ready；采样两个周期无可见控制台。
+approval 文件模板（放 `local/tmp/<单号>/approval.json`，按你的环境改）：
+```json
+{
+  "approvedBy": "U",
+  "approvalRef": "to-A-u-baseline-<动作>-<日期>",
+  "approvalTextSha256": "<回函或台账原文 sha256>",
+  "approvedAt": "<ISO 时间>"
+}
+```
+
+判据：`Get-ScheduledTask -TaskName 'DSH*' | Format-Table TaskName,State` 全 Ready；采样两个周期无可见控制台；缺 approval 时 `freeze-switch` exit 非 0，合法 approval 时 exit 0；guard `--no-restore` exit 0。
 
 ### ⑤ 发布链门禁（有新环境时才需要）
 
@@ -134,9 +146,10 @@ node skills\y-task-distribution-auto\scripts\relay-dispatch.mjs send --to A --ki
 判据（缺一不可）：
 1. `check` 里目标槽位 `live=true`；
 2. 收据文件 `local/protocol/state/outbox-to-A-smoke-<时间戳>.md.done` 内容为 `SENT -> A`，原件已进 `sent/`；
-3. **60 秒内**收到回函 `local/protocol/inbox/reply-smoke-<时间戳>.md`（或 `state/inbox-reply-*.done`）。
+3. **60 秒内**收到回函 `local/protocol/inbox/reply-smoke-<时间戳>.md`（或 `state/inbox-reply-*.done`）；
+4. 基线门禁在位：`{{FREEZE_ROOT}}/CURRENT.json` 可解析且含 `approvedBy`/`approvalRef`；guard `--no-restore` exit 0。
 
-> 三条都满足才算"装通"。只有第 2 条、没有第 3 条 ⇒ 对面会话没在处理，回去看它是否在线、是否被回合卡住。
+> 四条都满足才算"装通"。只有第 2 条、没有第 3 条 ⇒ 对面会话没在处理，回去看它是否在线、是否被回合卡住。
 
 ---
 

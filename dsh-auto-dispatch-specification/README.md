@@ -1,7 +1,7 @@
 # DSH 全自动派发工作流 · 规格包（dsh-auto-dispatch-specification）
 
 > 用途：把一套已经在生产里跑通的「**用户决策 → 待办维护 → 执行槽位**」自动化链路，连同它的**两个技能**与**安装说明**，打包给其它 DSH 环境复刻。
-> 版本：2026-10-28（v1）｜ 适用：DeepSeek Harness（DSH）Windows 本机部署
+> 版本：v1 起点 2026-10-28；v2 更新 2026-12-01（基线 v-zdh-129）｜ 适用：DeepSeek Harness（DSH）Windows 本机部署
 > **平台**：作者在 **DSH Web 端**开发/验证；**Desktop 桌面端需要自行做兼容化改造**，本规格包不保证 Desktop 开箱即用。
 > **本包已脱敏**：不含用户名、私有仓名、远端服务地址、会话 id 等身份信息（见 `PRIVACY-SCRUB.md`）。
 
@@ -69,6 +69,7 @@ dsh-auto-dispatch-specification/
 ├─ PRIVACY-SCRUB.md                 ← 脱敏清单（改了哪些、为什么、源仓是否被动过）
 ├─ docs/
 │  ├─ workflow-rules.md             ← 工作流规则摘要（脱敏版，可直接抄进你的 AGENTS.md）
+│  ├─ baseline-v-zdh-129.md         ← 基线快照说明（v-zdh-129 范围/门禁/回滚/清理）
 │  └─ placeholder-map.md            ← 全部占位符的含义与取值方式（安装时按表替换）
 ├─ install-skill/
 │  └─ y-auto-workflow-install/
@@ -77,7 +78,11 @@ dsh-auto-dispatch-specification/
 │  ├─ init-slots.mjs                ← 按 automation.config.json 建/校验槽位（干跑 + 真跑）
 │  ├─ automation-backup.ps1         ← 打包备份（协议目录、槽位表、计划任务、profile）
 │  ├─ check-dsh-version.mjs         ← 跟版检查（配置里的 dsh.version vs 实际 checkout）
-│  └─ automation.config.example.json← 配置示例骨架（默认 7 个槽位，占位符待填）
+│  ├─ freeze-switch.mjs             ← 基线切换/预演/校验（升级强制 approval；缺批准 exit 2）
+│  ├─ approval-check.mjs            ← approval 文件校验（三字段 + sha256 + 引用存在）
+│  ├─ freeze-switch.selftest.mjs    ← 门禁自检（必红 + 必绿，一键跑）
+│  ├─ automation.config.example.json← 配置示例骨架（默认 7 个槽位 + baseline 段，占位符待填）
+│  └─ README.md                     ← 门禁安装、配置、approval 模板、与 guard 配合
 └─ skills/
    ├─ y-automation-portable/
    │  └─ SKILL.md                   ← 技能①：链路移植（换机器/新服务器复刻、备份、槽位自定义、版本跟随）
@@ -126,7 +131,31 @@ dsh-auto-dispatch-specification/
 
 | 项 | 值 |
 |---|---|
-| 打包日期 | 2026-10-28 |
+| 打包日期 | 2026-10-28（v1 起点）；2026-12-01（v2，基线 v-zdh-129） |
 | 技能版本 | `y-automation-portable`（含 §七 工作流纪律）、`y-task-distribution-auto`（含十二条铁律） |
+| 基线快照 | **v-zdh-129**：1,279 文件 / 13,430,939 B / tree `c1bee70b9eeafe95…`；`CURRENT.json` 935 B / `b50f9641`；上一版 `v-zdh-128` 保留可回滚 |
 | 脱敏 | 已移除 8 类身份信息，泄漏复核 0 命中（`PRIVACY-SCRUB.md`） |
 | 兼容性 | 派单脚本 `relay-dispatch.mjs` 已通过 `node --check`；用法里的槽位清单由脚本动态打印 |
+
+## 八、基线冻结与升级门禁
+
+这套工作流把「自动化逻辑 / 脚本 / 配置 / 文档」冻结成可校验基线，基线指针在 `{{FREEZE_ROOT}}/CURRENT.json`；升级必须带用户批准，避免"改完直接生效、事后无从追溯"。完整快照说明见 `docs/baseline-v-zdh-129.md`。
+
+- **基线标识**：当前快照 `v-zdh-129`：1,279 文件 / 13,430,939 B / tree `c1bee70b9eeafe95…`；`CURRENT.json` 935 B / `b50f9641`；上一版 `v-zdh-128` 保留可回滚。
+- **升级前置（A）**：`CURRENT.json` 必须含 `approvedBy` 与 `approvalRef`（用户回函文件名或台账行号）；缺失 ⇒ 写入门禁**退出 2 且不改** `CURRENT.json`。
+- **事后审计（C）**：`CURRENT.json` 每次变更必须有对应批准记录；审计发现缺失 ⇒ **告警，不静默**。
+- **漂移守卫**：guard 每 5 分钟巡检；**旧强制集**漂移自动恢复；**扩展自动化面只告警、不自动回滚**（避免与在途开发冲突）。
+- **回滚**：`freeze-switch --version v-zdh-128`（回上一版）；写入前自动备份 `CURRENT.json`。
+
+> 以上版本与指纹是 2026-12-01 快照；后续以 `CURRENT.json` 为准，不要把本行当永久常量。
+
+## 九、历史基线清理流程
+
+删除历史基线包必须按固定顺序，**禁止**按名称或路径通配批量删：
+
+1. **盘点**：列出每个旧版本的文件数、字节、建立时间、是否作废；标出保留项（当前版、上一版、`CURRENT.json` 与其备份）。
+2. **打包**：打成一个归档 + manifest（版本 → 归档内路径 / 文件数 / 字节 / sha256）；归档本身给字节 + sha256。
+3. **校验**：确认归档能列出全部内容；抽样解出 1 个版本比对 sha256。
+4. **删除**：只删除已打包且校验通过的原目录，逐项列出删除清单。
+5. **保留**：归档留 **7 天**，用户确认无影响后再清。
+6. **示例**：`_archive/pre-v128-baselines-20261201.zip`（59 个旧版，118,888,123 B / `369f9e87`）。
