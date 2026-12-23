@@ -1,0 +1,4 @@
+- insert:
+    - id: ctx-projection
+      name: '@local/ctx-projection'
+      config: {}
