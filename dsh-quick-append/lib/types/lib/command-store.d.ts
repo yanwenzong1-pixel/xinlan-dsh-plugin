@@ -93,6 +93,11 @@ export declare const COMMAND_DIALOG_HEIGHT = 460;
 export declare const COMMAND_EMPTY_TOAST = "\u6682\u65E0\u9884\u5B58\u547D\u4EE4\uFF0C\u53F3\u952E\u300E\u9884\u5B58\u547D\u4EE4\u300F\u53EF\u5F55\u5165\u6307\u4EE4";
 export declare const COMMAND_SAVED_TEXT = "\u9884\u5B58\u547D\u4EE4\u5DF2\u4FDD\u5B58";
 export declare const COMMAND_DELETED_TEXT = "\u9884\u5B58\u547D\u4EE4\u5DF2\u5220\u9664";
+/** 行内置顶按钮：可点态 / 首行禁用态（v0.6.2 用户指令）。 */
+export declare const COMMAND_PIN_LABEL = "\u7F6E\u9876";
+export declare const COMMAND_PINNED_LABEL = "\u5DF2\u7F6E\u9876";
+/** 置顶成功提示（与「已保存」「已删除」同构）。 */
+export declare const COMMAND_PINNED_TEXT = "\u9884\u5B58\u547D\u4EE4\u5DF2\u7F6E\u9876";
 export interface StoredCommand {
     readonly id: string;
     readonly title: string;
@@ -192,6 +197,13 @@ export declare function withCommandAdded(store: CommandStore, draft: CommandDraf
 export declare function withCommandUpdated(store: CommandStore, id: string, draft: CommandDraft): CommandStore;
 /** 删除：未知 id 原样返回同一个对象（幂等，不抛）。 */
 export declare function withCommandRemoved(store: CommandStore, id: string): CommandStore;
+/**
+ * 置顶（v0.6.2 用户指令）：把目标条目一次性移到列表最前；其余条目保持相对顺序。
+ * · 已在首位（含首次出现就在首位）或找不到目标 ⇒ 原样返回同一个对象（幂等，不产生写入/请求）；
+ * · 返回新 store/新数组，原对象不动；不新增/丢失字段，version 保持 1（不改存储 schema）。
+ * · id 只按首次出现匹配：校验层本应拒绝重复 id，这里仍不丢任何条目。
+ */
+export declare function withCommandPinned(store: CommandStore, id: string): CommandStore;
 /** 编辑态草稿：null（新增）或脏输入 → 空草稿。 */
 export declare function commandDraftOf(command: StoredCommand | null | undefined): CommandDraft;
 /**

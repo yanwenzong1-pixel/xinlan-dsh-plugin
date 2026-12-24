@@ -108,6 +108,11 @@ export const COMMAND_DIALOG_HEIGHT = 460
 export const COMMAND_EMPTY_TOAST = '暂无预存命令，右键『预存命令』可录入指令'
 export const COMMAND_SAVED_TEXT = '预存命令已保存'
 export const COMMAND_DELETED_TEXT = '预存命令已删除'
+/** 行内置顶按钮：可点态 / 首行禁用态（v0.6.2 用户指令）。 */
+export const COMMAND_PIN_LABEL = '置顶'
+export const COMMAND_PINNED_LABEL = '已置顶'
+/** 置顶成功提示（与「已保存」「已删除」同构）。 */
+export const COMMAND_PINNED_TEXT = '预存命令已置顶'
 
 export interface StoredCommand {
   readonly id: string
@@ -305,6 +310,22 @@ export function withCommandRemoved(store: CommandStore, id: string): CommandStor
   const next = list.filter((command) => command.id !== id)
   if (next.length === list.length) return store
   return { version: COMMAND_STORE_VERSION, commands: next }
+}
+
+/**
+ * 置顶（v0.6.2 用户指令）：把目标条目一次性移到列表最前；其余条目保持相对顺序。
+ * · 已在首位（含首次出现就在首位）或找不到目标 ⇒ 原样返回同一个对象（幂等，不产生写入/请求）；
+ * · 返回新 store/新数组，原对象不动；不新增/丢失字段，version 保持 1（不改存储 schema）。
+ * · id 只按首次出现匹配：校验层本应拒绝重复 id，这里仍不丢任何条目。
+ */
+export function withCommandPinned(store: CommandStore, id: string): CommandStore {
+  const list = commandsOf(store)
+  const at = list.findIndex((command) => command.id === id)
+  if (at <= 0) return store
+  return {
+    version: COMMAND_STORE_VERSION,
+    commands: [list[at], ...list.slice(0, at), ...list.slice(at + 1)],
+  }
 }
 
 /** 编辑态草稿：null（新增）或脏输入 → 空草稿。 */

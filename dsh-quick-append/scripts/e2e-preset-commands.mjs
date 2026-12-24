@@ -9,14 +9,14 @@
  *
  * 数据纪律（铁律 49）：**不切工作区、不建会话**。
  * v0.6.1 起预存命令存宿主文件：本脚本进场备份 commands.json、退场原样恢复（原本没有文件就删掉测试文件）；
- * 「待办」段会清空宿主待办仓（脚本一直是这个口径，跑前请确认没有你要保留的待办）。
+ * v0.6.2 起「待办」段会清空宿主待办仓 —— 同样进场备份整个待办目录、退场原样恢复，跑前/跑后快照核对（P0）。
  * 其余浏览器状态只动本脚本自己的上下文。
  *
  * 用法：node scripts/e2e-preset-commands.mjs [devUrl]
  */
 import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { statSync, readdirSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { statSync, readdirSync, readFileSync, rmSync, mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 // 期望值直接取叶子的纯函数（与实现同一来源，避免脚本里再抄一份拼接规则）。
 import { insertionText, COMMAND_MENU_OVERFLOW_HINT } from '../src/lib/command-store.ts'
@@ -58,6 +58,50 @@ function restoreCommandFile() {
     if (commandBackup.hadFile) { mkdirSync(COMMAND_ROOT, { recursive: true }); writeFileSync(COMMAND_FILE, commandBackup.raw, 'utf8') }
     else rmSync(COMMAND_FILE, { force: true })
   } catch { /* 恢复失败不掩盖主结果 */ }
+}
+/**
+ * 待办目录备份/恢复（v0.6.2 用户批准）：本脚本的「待办」段会清空宿主待办仓。
+ * 进场把整个目录读进内存，退场原样写回（含相对路径与字节）；跑前/跑后各拍一次快照核对。
+ */
+let todoBackup = { existed: false, files: [] }
+function readTodoTree() {
+  const out = []
+  if (!existsSync(TODO_ROOT)) return out
+  const walk = (dir, rel) => {
+    for (const name of readdirSync(dir)) {
+      const abs = join(dir, name)
+      const nextRel = rel === '' ? name : rel + '/' + name
+      if (statSync(abs).isDirectory()) walk(abs, nextRel)
+      else out.push({ rel: nextRel, bytes: readFileSync(abs) })
+    }
+  }
+  walk(TODO_ROOT, '')
+  return out.sort((a, b) => a.rel.localeCompare(b.rel))
+}
+function backupTodoRoot() {
+  try { todoBackup = { existed: existsSync(TODO_ROOT), files: readTodoTree() } } catch { todoBackup = { existed: false, files: [] } }
+}
+function restoreTodoRoot() {
+  try {
+    rmSync(TODO_ROOT, { recursive: true, force: true })
+    for (const file of todoBackup.files) {
+      const abs = join(TODO_ROOT, ...file.rel.split('/'))
+      mkdirSync(dirname(abs), { recursive: true })
+      writeFileSync(abs, file.bytes)
+    }
+  } catch { /* 恢复失败由 P0 快照核对判红 */ }
+}
+/** 数据快照：命令文件原文 + 待办文件树（相对路径 + 字节）。 */
+function snapshotData() {
+  let commandRaw = null
+  try { commandRaw = readFileSync(COMMAND_FILE, 'utf8') } catch { commandRaw = null }
+  let todoFiles = []
+  try { todoFiles = readTodoTree() } catch { todoFiles = [] }
+  return { commandRaw, todoFiles }
+}
+function sameTodoTree(a, b) {
+  if (a.length !== b.length) return false
+  return a.every((file, i) => file.rel === b[i].rel && file.bytes.equals(b[i].bytes))
 }
 const PRESET_KEY = 'dsh-quick-append.presets'
 const CMD_BTN = 'button[aria-label="预存命令"]'
@@ -330,10 +374,12 @@ const openMenu = async (page) => { await clickIt(page.locator(CMD_BTN)); await p
 const closeMenu = async (page) => { await page.keyboard.press('Escape'); await page.waitForTimeout(200) }
 
 let browser = null
+backupCommandFile()
+backupTodoRoot()
+const beforeData = snapshotData()
 try {
   browser = await pw.chromium.launch({ headless: true })
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
-  backupCommandFile()
   const auth = await applyDshWebAuth(ctx, base)
   const page = await ctx.newPage()
   const errors = []
@@ -612,6 +658,231 @@ try {
   const afterDelete = await waitOrderedCommands((store) => Array.isArray(store?.commands) && store.commands.length === 0)
   check('F17b 第二次点才真的删除并落盘', Array.isArray(afterDelete.commands) && afterDelete.commands.length === 0, JSON.stringify(afterDelete))
   check('F17c 删除有成功提示', (await page.evaluate(() => document.body.innerText)).includes('预存命令已删除'))
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+
+  // ── 预存命令置顶（v0.6.2 用户指令）：每行「置顶/已置顶 → 编辑 → 删除」；一次性移到最前；首行禁用 ──
+  const PIN_ITEMS = [
+    { id: 'pin-a', title: 'P-甲', content: 'P-正文甲' },
+    { id: 'pin-b', title: 'P-乙', content: 'P-正文乙' },
+    { id: 'pin-c', title: 'P-丙', content: 'P-正文丙' },
+  ]
+  const readPinRows = () => page.evaluate((sel) => [...document.querySelectorAll(sel + ' .dsh-qa-cmd-row')].map((row) => ({
+    title: String(row.querySelector('.dsh-qa-cmd-title')?.textContent ?? ''),
+    on: row.classList.contains('on'),
+    buttons: [...row.querySelectorAll('button')].map((b) => ({ text: String(b.textContent ?? ''), disabled: b.disabled })),
+  })), DIALOG)
+  const clickRowButton = (title, label) => page.evaluate(({ sel, title, label }) => {
+    const row = [...document.querySelectorAll(sel + ' .dsh-qa-cmd-row')].find((r) => String(r.querySelector('.dsh-qa-cmd-title')?.textContent ?? '') === title)
+    const btn = row === undefined ? null : [...row.querySelectorAll('button')].find((b) => String(b.textContent ?? '') === label)
+    if (btn !== null) btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return btn !== null
+  }, { sel: DIALOG, title, label })
+  const clickPinRow = (title) => clickRowButton(title, '置顶')
+  const openDialogViaContext = async () => {
+    if ((await page.locator(DIALOG).count()) === 0) {
+      await page.locator(CMD_BTN).first().dispatchEvent('contextmenu', { bubbles: true })
+      await page.waitForTimeout(300)
+    }
+  }
+  const waitToastGone = async (text) => {
+    const started = Date.now()
+    while (Date.now() - started < 5000) {
+      if (!(await page.evaluate(() => document.body.innerText)).includes(text)) return true
+      await page.waitForTimeout(150)
+    }
+    return false
+  }
+
+  // P1 初始呈现
+  await seedAndReload(page, JSON.stringify({ version: 1, commands: PIN_ITEMS }))
+  await openDialogViaContext()
+  const p1Rows = await readPinRows()
+  check('P1 置顶初始呈现：3 行顺序保持；首行「已置顶」禁用、其余「置顶」；行内按钮顺序正确；弹窗保持打开',
+    JSON.stringify(p1Rows.map((r) => r.title)) === JSON.stringify(['P-甲', 'P-乙', 'P-丙']) &&
+    JSON.stringify(p1Rows.map((r) => r.buttons.map((b) => b.text))) === JSON.stringify([
+      ['已置顶', '编辑', '删除'], ['置顶', '编辑', '删除'], ['置顶', '编辑', '删除'],
+    ]) &&
+    p1Rows[0].buttons[0].disabled === true && p1Rows[1].buttons[0].disabled === false && p1Rows[2].buttons[0].disabled === false &&
+    (await page.locator(DIALOG).count()) === 1,
+    JSON.stringify(p1Rows.map((r) => ({ t: r.title, b: r.buttons.map((x) => x.text + (x.disabled ? '(禁用)' : '')) }))))
+
+  // P2 置顶生效
+  const p2Clicked = await clickPinRow('P-丙')
+  const p2Store = await waitOrderedCommands((store) => Array.isArray(store?.commands) && store.commands.map((c) => c.id).join(',') === 'pin-c,pin-a,pin-b')
+  await page.waitForTimeout(300)
+  const p2Rows = await readPinRows()
+  const p2Toast = (await page.evaluate(() => document.body.innerText)).includes('预存命令已置顶')
+  check('P2 点第 3 行「置顶」：行序变 [丙,甲,乙]、宿主顺序同步、toast「预存命令已置顶」、弹窗不关闭、首行变「已置顶」禁用',
+    p2Clicked && JSON.stringify(p2Rows.map((r) => r.title)) === JSON.stringify(['P-丙', 'P-甲', 'P-乙']) &&
+    p2Rows[0].buttons[0].text === '已置顶' && p2Rows[0].buttons[0].disabled === true &&
+    JSON.stringify(p2Store.commands.map((c) => c.id)) === JSON.stringify(['pin-c', 'pin-a', 'pin-b']) &&
+    p2Toast && (await page.locator(DIALOG).count()) === 1,
+    JSON.stringify({ rows: p2Rows.map((r) => r.title), toast: p2Toast }))
+
+  // P3 首行禁用：点击无效
+  await waitToastGone('预存命令已置顶')
+  const beforeP3 = readCommands()
+  const p3 = await page.evaluate((sel) => {
+    const row = [...document.querySelectorAll(sel + ' .dsh-qa-cmd-row')][0]
+    const btn = row.querySelectorAll('button')[0]
+    const before = { text: String(btn.textContent ?? ''), disabled: btn.disabled }
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    return before
+  }, DIALOG)
+  await page.waitForTimeout(300)
+  const afterP3 = readCommands()
+  const p3Rows = await readPinRows()
+  check('P3 首行「已置顶」不可点：按钮 disabled、派发点击后行序/宿主文件不变、无新成功提示',
+    p3.text === '已置顶' && p3.disabled === true && beforeP3 === afterP3 &&
+    JSON.stringify(p3Rows.map((r) => r.title)) === JSON.stringify(['P-丙', 'P-甲', 'P-乙']) &&
+    !(await page.evaluate(() => document.body.innerText)).includes('预存命令已置顶'),
+    JSON.stringify({ button: p3, sameFile: beforeP3 === afterP3 }))
+
+  // P4 编辑保护：编辑甲改标题（不保存）→ 置顶乙 → 草稿与编辑标记不丢、不串写
+  await clickRowButton('P-甲', '编辑')
+  await page.waitForTimeout(200)
+  await page.locator(`${DIALOG} .dsh-qa-input`).fill('P-甲-未保存', { force: true })
+  await clickPinRow('P-乙')
+  const p4Store = await waitOrderedCommands((store) => Array.isArray(store?.commands) && store.commands.map((c) => c.id).join(',') === 'pin-b,pin-c,pin-a')
+  await page.waitForTimeout(300)
+  const p4Rows = await readPinRows()
+  const p4Dirty = await page.locator(`${DIALOG} .dsh-qa-input`).inputValue()
+  const p4Text = (await page.locator(DIALOG).first().textContent().catch(() => '')) ?? ''
+  await clickIt(page.locator(`${DIALOG} button`, { hasText: '关闭' }))
+  await page.waitForTimeout(250)
+  const p4Confirm = (await page.locator(DIALOG).first().textContent().catch(() => '')) ?? ''
+  await clickIt(page.locator(`${DIALOG} button`, { hasText: '继续编辑' }))
+  await page.waitForTimeout(200)
+  const p4StillDirty = await page.locator(`${DIALOG} .dsh-qa-input`).inputValue()
+  await clickIt(page.locator(`${DIALOG} button`, { hasText: '关闭' }))
+  await page.waitForTimeout(200)
+  await clickIt(page.locator(`${DIALOG} button`, { hasText: '放弃' }))
+  await page.waitForTimeout(300)
+  const p4StoreAfter = await waitOrderedCommands((store) => Array.isArray(store?.commands) && store.commands.map((c) => c.id).join(',') === 'pin-b,pin-c,pin-a')
+  check('P4 编辑保护：编辑中被置顶别的条目后，编辑行仍跟甲、草稿保留、关闭先问；放弃后磁盘顺序 [乙,丙,甲] 且甲标题未被改',
+    JSON.stringify(p4Rows.map((r) => [r.title, r.on])) === JSON.stringify([['P-乙', false], ['P-丙', false], ['P-甲', true]]) &&
+    p4Dirty === 'P-甲-未保存' && p4Text.includes('正在编辑') &&
+    p4Confirm.includes('确定放弃') && p4StillDirty === 'P-甲-未保存' &&
+    (await page.locator(DIALOG).count()) === 0 &&
+    p4StoreAfter !== null && p4StoreAfter.commands[2].title === 'P-甲' && p4StoreAfter.commands[2].id === 'pin-a',
+    JSON.stringify({ rows: p4Rows.map((r) => [r.title, r.on]), dirty: p4Dirty, confirm: p4Confirm.includes('确定放弃'), title: p4StoreAfter?.commands?.[2]?.title }))
+
+  // P5 刷新持久化 + 菜单顺序 + 首项插入正文
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForSelector(CMD_BTN, { state: 'attached', timeout: 30_000 })
+  await page.waitForTimeout(1000)
+  await openMenu(page)
+  const p5Menu = await page.evaluate((sel) => [...document.querySelectorAll(sel + ' .dsh-qa-menu-item')].map((el) => el.getAttribute('title') ?? ''), MENU)
+  await clickIt(page.locator(`${MENU} .dsh-qa-menu-item`).first())
+  await page.waitForTimeout(400)
+  const p5Draft = await draftOf(page)
+  await openDialogViaContext()
+  const p5Rows = await readPinRows()
+  check('P5 刷新后顺序保持 [乙,丙,甲]；左键菜单顺序一致；点首项插入的是乙的正文',
+    JSON.stringify(p5Menu) === JSON.stringify(['P-乙', 'P-丙', 'P-甲']) &&
+    JSON.stringify(p5Rows.map((r) => r.title)) === JSON.stringify(['P-乙', 'P-丙', 'P-甲']) &&
+    (p5Draft ?? '').includes('P-正文乙'),
+    JSON.stringify({ menu: p5Menu, rows: p5Rows.map((r) => r.title), draft: String(p5Draft ?? '').slice(0, 30) }))
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+
+  // P6 快速连点：同一 tick 依次对丙、乙派发置顶（初始 [甲,乙,丙]）→ 最终以最后点击的乙为第一 [乙,丙,甲]
+  await seedAndReload(page, JSON.stringify({ version: 1, commands: PIN_ITEMS }))
+  await openDialogViaContext()
+  const p6Before = await readPinRows()
+  await page.evaluate(({ sel, titles }) => {
+    for (const title of titles) {
+      const row = [...document.querySelectorAll(sel + ' .dsh-qa-cmd-row')].find((r) => String(r.querySelector('.dsh-qa-cmd-title')?.textContent ?? '') === title)
+      const btn = row === undefined ? null : [...row.querySelectorAll('button')].find((b) => String(b.textContent ?? '') === '置顶')
+      if (btn !== null) btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    }
+  }, { sel: DIALOG, titles: ['P-丙', 'P-乙'] })
+  const p6Store = await waitOrderedCommands((store) => Array.isArray(store?.commands) && store.commands.map((c) => c.id).join(',') === 'pin-b,pin-c,pin-a')
+  await page.waitForTimeout(600)
+  const p6Rows = await readPinRows()
+  const p6Text = await page.evaluate(() => document.body.innerText)
+  check('P6 快速连点：同一 tick 先点丙再点乙 → 最终行序与宿主顺序均以最后点击为准 [乙,丙,甲]，无错误提示',
+    JSON.stringify(p6Before.map((r) => r.title)) === JSON.stringify(['P-甲', 'P-乙', 'P-丙']) &&
+    JSON.stringify(p6Rows.map((r) => r.title)) === JSON.stringify(['P-乙', 'P-丙', 'P-甲']) &&
+    JSON.stringify(p6Store.commands.map((c) => c.id)) === JSON.stringify(['pin-b', 'pin-c', 'pin-a']) &&
+    !p6Text.includes('预存命令保存失败'),
+    JSON.stringify({ before: p6Before.map((r) => r.title), rows: p6Rows.map((r) => r.title), disk: p6Store.commands.map((c) => c.id) }))
+
+  // P7 保存失败：乐观更新 + 失败提示（无成功提示）+ 宿主不变；解除拦截刷新后恢复旧顺序
+  await waitToastGone('预存命令已置顶')
+  await page.route('**/api/commands', async (route) => {
+    if (route.request().method() === 'PUT') {
+      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'E2E 注入失败' }) })
+    } else {
+      await route.continue()
+    }
+  })
+  const p7Before = readCommands()
+  const p7Clicked = await clickPinRow('P-甲')
+  await page.waitForTimeout(600)
+  const p7Rows = await readPinRows()
+  const p7Text = await page.evaluate(() => document.body.innerText)
+  const p7Disk = readCommands()
+  await page.unroute('**/api/commands')
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForSelector(CMD_BTN, { state: 'attached', timeout: 30_000 })
+  await page.waitForTimeout(1000)
+  await openDialogViaContext()
+  const p7Restored = await readPinRows()
+  check('P7 保存失败：本页先变 [甲,乙,丙]、出现「预存命令保存失败」、无成功提示、宿主文件未变；刷新后恢复宿主旧顺序 [乙,丙,甲]',
+    p7Clicked && JSON.stringify(p7Rows.map((r) => r.title)) === JSON.stringify(['P-甲', 'P-乙', 'P-丙']) &&
+    p7Text.includes('预存命令保存失败') && !p7Text.includes('预存命令已置顶') &&
+    p7Disk === p7Before &&
+    JSON.stringify(p7Restored.map((r) => r.title)) === JSON.stringify(['P-乙', 'P-丙', 'P-甲']),
+    JSON.stringify({ rows: p7Rows.map((r) => r.title), restored: p7Restored.map((r) => r.title), sameFile: p7Disk === p7Before, error: p7Text.includes('预存命令保存失败') }))
+
+  // P8 视觉/布局：与编辑按钮同配方；首行禁用半透明；按钮都在弹窗内、无横向溢出、标题省略不折行
+  const p8 = await page.evaluate((sel) => {
+    const dialog = document.querySelector(sel)
+    const dr = dialog.getBoundingClientRect()
+    const rows = [...dialog.querySelectorAll('.dsh-qa-cmd-row')]
+    const pick = (row, index) => {
+      const b = row.querySelectorAll('button')[index]
+      const cs = getComputedStyle(b)
+      const r = b.getBoundingClientRect()
+      return {
+        text: String(b.textContent ?? ''), disabled: b.disabled,
+        radius: cs.borderRadius, fontSize: cs.fontSize,
+        padding: cs.paddingTop + ' ' + cs.paddingRight,
+        borderColor: cs.borderColor, background: cs.backgroundColor,
+        opacity: Number(cs.opacity),
+        inside: r.left >= dr.left - 0.5 && r.right <= dr.right + 0.5,
+      }
+    }
+    const title = rows[0].querySelector('.dsh-qa-cmd-title')
+    const tcs = getComputedStyle(title)
+    return {
+      firstPin: pick(rows[0], 0), secondPin: pick(rows[1], 0), secondEdit: pick(rows[1], 1),
+      allInside: rows.every((row) => [...row.querySelectorAll('button')].every((b) => {
+        const r = b.getBoundingClientRect()
+        return r.left >= dr.left - 0.5 && r.right <= dr.right + 0.5
+      })),
+      scroll: [dialog.scrollWidth, dialog.clientWidth],
+      titleOverflow: tcs.textOverflow, titleWhite: tcs.whiteSpace,
+    }
+  }, DIALOG)
+  check('P8 视觉/布局：置顶与编辑同配方（胶囊 999px / 11px / 相同内边距与颜色；既有的弹窗按钮 7px 14px 覆盖同样生效）；首行禁用半透明；按钮均在弹窗内、无横向溢出、标题省略不折行',
+    p8.secondPin.radius === '999px' && p8.secondEdit.radius === '999px' &&
+    p8.secondPin.fontSize === '11px' && p8.secondEdit.fontSize === '11px' &&
+    p8.secondPin.padding === p8.secondEdit.padding &&
+    p8.secondPin.borderColor === p8.secondEdit.borderColor && p8.secondPin.background === p8.secondEdit.background &&
+    p8.firstPin.disabled === true && p8.firstPin.opacity < 1 &&
+    p8.allInside && p8.scroll[0] <= p8.scroll[1] + 1 &&
+    p8.titleOverflow === 'ellipsis' && p8.titleWhite === 'nowrap',
+    JSON.stringify(p8))
+  const pinShot = await page.locator(DIALOG).boundingBox()
+  if (pinShot !== null) {
+    await page.screenshot({
+      path: resolve(docsDir, '180-quick-append-预存命令置顶-20261224.png'),
+      clip: { x: Math.max(0, pinShot.x - 8), y: Math.max(0, pinShot.y - 8), width: pinShot.width + 16, height: pinShot.height + 16 },
+    })
+  }
   await page.keyboard.press('Escape')
   await page.waitForTimeout(250)
 
@@ -1160,6 +1431,12 @@ try {
 } finally {
   if (browser !== null) { try { await browser.close() } catch { /* 已关 */ } }
   restoreCommandFile()
+  restoreTodoRoot()
+  const afterData = snapshotData()
+  const commandSame = beforeData.commandRaw === afterData.commandRaw
+  const todoSame = sameTodoTree(beforeData.todoFiles, afterData.todoFiles)
+  check('P0 E2E 数据安全：跑完后命令文件与待办目录逐字节恢复原样', commandSame && todoSame,
+    JSON.stringify({ commandsSame: commandSame, todoSame, todoFiles: afterData.todoFiles.length }))
 }
 
 const failed = results.filter((r) => !r.ok)

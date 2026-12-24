@@ -427,6 +427,11 @@ window.__ModuleLoader__.load({
 		const COMMAND_EMPTY_TOAST = "暂无预存命令，右键『预存命令』可录入指令";
 		const COMMAND_SAVED_TEXT = "预存命令已保存";
 		const COMMAND_DELETED_TEXT = "预存命令已删除";
+		/** 行内置顶按钮：可点态 / 首行禁用态（v0.6.2 用户指令）。 */
+		const COMMAND_PIN_LABEL = "置顶";
+		const COMMAND_PINNED_LABEL = "已置顶";
+		/** 置顶成功提示（与「已保存」「已删除」同构）。 */
+		const COMMAND_PINNED_TEXT = "预存命令已置顶";
 		function isRecord(value) {
 			return typeof value === "object" && value !== null && !Array.isArray(value);
 		}
@@ -563,6 +568,25 @@ window.__ModuleLoader__.load({
 			return {
 				version: 1,
 				commands: next
+			};
+		}
+		/**
+		* 置顶（v0.6.2 用户指令）：把目标条目一次性移到列表最前；其余条目保持相对顺序。
+		* · 已在首位（含首次出现就在首位）或找不到目标 ⇒ 原样返回同一个对象（幂等，不产生写入/请求）；
+		* · 返回新 store/新数组，原对象不动；不新增/丢失字段，version 保持 1（不改存储 schema）。
+		* · id 只按首次出现匹配：校验层本应拒绝重复 id，这里仍不丢任何条目。
+		*/
+		function withCommandPinned(store, id) {
+			const list = commandsOf(store);
+			const at = list.findIndex((command) => command.id === id);
+			if (at <= 0) return store;
+			return {
+				version: 1,
+				commands: [
+					list[at],
+					...list.slice(0, at),
+					...list.slice(at + 1)
+				]
 			};
 		}
 		/** 编辑态草稿：null（新增）或脏输入 → 空草稿。 */
@@ -2170,6 +2194,26 @@ window.__ModuleLoader__.load({
 				editingCommandId,
 				showToast
 			]);
+			/**
+			* 置顶（v0.6.2 用户指令）：把目标条目一次性移到最前；立即落盘。
+			* 与保存/删除同口径：先内存后落盘；失败可见提示（本页顺序保留，刷新回退）；成功才 toast。
+			* 不动表单草稿/编辑态/删除确认/放弃确认；弹窗保持打开。
+			*/
+			const pinCommand = (0, react.useCallback)(async (id) => {
+				const store = currentCommandStore();
+				const next = withCommandPinned(store, id);
+				if (next === store) return;
+				cachedCommandStore = next;
+				setCommandRevision((n) => n + 1);
+				try {
+					await persistCommandStore(next);
+				} catch (error) {
+					setCommandError(commandWriteFailedText(error));
+					return;
+				}
+				setCommandError(null);
+				showToast(COMMAND_PINNED_TEXT);
+			}, [showToast]);
 			const selectCommand = (0, react.useCallback)((command) => {
 				inputActions.setDraft(insertionText(currentDraft, command.content));
 				closeCommandMenu(false);
@@ -2851,8 +2895,9 @@ window.__ModuleLoader__.load({
 				onClick: () => {
 					saveTodoFromComposer();
 				}
-			}, TODO_ADD_LABEL)), dialogTab === "preset" ? (0, react.createElement)("div", { className: "dsh-qa-body" }, commandList.length === 0 ? (0, react.createElement)("div", { className: "dsh-qa-empty" }, "还没有预存命令：填好下面的标题与正文，点「新增」") : (0, react.createElement)("div", { className: "dsh-qa-cmd-list" }, commandList.map((command) => {
+			}, TODO_ADD_LABEL)), dialogTab === "preset" ? (0, react.createElement)("div", { className: "dsh-qa-body" }, commandList.length === 0 ? (0, react.createElement)("div", { className: "dsh-qa-empty" }, "还没有预存命令：填好下面的标题与正文，点「新增」") : (0, react.createElement)("div", { className: "dsh-qa-cmd-list" }, commandList.map((command, index) => {
 				const armed = isDeleteConfirmActive(deleteConfirm, command.id, Date.now());
+				const pinned = index === 0;
 				return (0, react.createElement)("div", {
 					key: command.id,
 					className: "dsh-qa-cmd-row" + (command.id === editingCommandId ? " on" : "")
@@ -2860,6 +2905,13 @@ window.__ModuleLoader__.load({
 					className: "dsh-qa-cmd-title",
 					title: command.title
 				}, command.title), (0, react.createElement)("button", {
+					type: "button",
+					className: "dsh-qa-btn",
+					disabled: pinned,
+					onClick: () => {
+						pinCommand(command.id);
+					}
+				}, pinned ? COMMAND_PINNED_LABEL : COMMAND_PIN_LABEL), (0, react.createElement)("button", {
 					type: "button",
 					className: "dsh-qa-btn",
 					onClick: () => beginEditCommand(command)

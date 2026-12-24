@@ -22,6 +22,9 @@ import {
   COMMAND_EMPTY_TOAST,
   COMMAND_SAVED_TEXT,
   COMMAND_DELETED_TEXT,
+  COMMAND_PIN_LABEL,
+  COMMAND_PINNED_LABEL,
+  COMMAND_PINNED_TEXT,
   emptyCommandStore,
   parseCommandStore,
   serializeCommandStore,
@@ -33,6 +36,7 @@ import {
   withCommandAdded,
   withCommandUpdated,
   withCommandRemoved,
+  withCommandPinned,
   validateCommandDraft,
   commandDraftOf,
   commandDraftDirty,
@@ -469,4 +473,85 @@ test('C47 校验与宽容解析分工：解析器容忍脏数据，校验器绝�
   const damagedRaw = JSON.stringify({ version: 1, commands: [{ id: 'c1', title: '甲', content: '正文' }, { id: 'c1', title: '重复', content: '正文' }] })
   assert.equal(parseCommandStore(damagedRaw).damaged, true, '读路径容忍丢条并计数')
   assert.equal(validateCommandStore(JSON.parse(damagedRaw)).ok, false, '写路径不得容忍重复 id')
+})
+
+// ── 「置顶」纯函数（v0.6.2）：一次性移到最前；其余相对顺序不变 ───────────────
+const pinStore = () => ({
+  version: COMMAND_STORE_VERSION,
+  commands: [
+    { id: 'c1', title: '甲', content: '正文甲' },
+    { id: 'c2', title: '乙', content: '正文乙' },
+    { id: 'c3', title: '丙', content: '正文丙' },
+  ],
+})
+
+test('C48 置顶：第 3 条移到最前，其余相对顺序与字段原样；原对象与原数组不被修改；version=1', () => {
+  const store = pinStore()
+  const snapshot = JSON.stringify(store)
+  const next = withCommandPinned(store, 'c3')
+  assert.notEqual(next, store, '必须返回新对象')
+  assert.equal(next.version, COMMAND_STORE_VERSION)
+  assert.deepEqual(next.commands.map((c) => c.id), ['c3', 'c1', 'c2'])
+  assert.deepEqual(next.commands.map((c) => [c.title, c.content]), [['丙', '正文丙'], ['甲', '正文甲'], ['乙', '正文乙']])
+  assert.equal(JSON.stringify(store), snapshot, '原 store 与数组不得被改动')
+  assert.equal(store.commands.map((c) => c.id).join(','), 'c1,c2,c3')
+})
+
+test('C49 置顶幂等：已在首位时返回同一个对象（不产生新写入）', () => {
+  const store = pinStore()
+  assert.equal(withCommandPinned(store, 'c1'), store)
+})
+
+test('C50 置顶防御：未知 id / 空串 / 非字符串一律原样返回同一个对象（不抛）', () => {
+  const store = pinStore()
+  for (const bad of ['nope', '', null, undefined, 3, {}, [], 'c1 ']) {
+    assert.equal(withCommandPinned(store, bad), store, 'bad=' + String(bad))
+  }
+})
+
+test('C51 置顶空边界：空 store / 单条 store 都原样返回同一个对象', () => {
+  const empty = emptyCommandStore()
+  assert.equal(withCommandPinned(empty, 'c1'), empty)
+  const one = { version: COMMAND_STORE_VERSION, commands: [{ id: 'c1', title: '甲', content: '正文甲' }] }
+  assert.equal(withCommandPinned(one, 'c1'), one)
+})
+
+test('C52 置顶规模：500 条时最后一条移到最前，条数不变、其余相对顺序不变', () => {
+  const commands = Array.from({ length: COMMAND_MAX_COUNT }, (_, i) => ({ id: 'c' + String(i), title: 'T' + String(i), content: 'C' + String(i) }))
+  const store = { version: COMMAND_STORE_VERSION, commands }
+  const lastId = commands[COMMAND_MAX_COUNT - 1].id
+  const next = withCommandPinned(store, lastId)
+  assert.equal(next.commands.length, COMMAND_MAX_COUNT)
+  assert.equal(next.commands[0].id, lastId)
+  assert.deepEqual(next.commands.slice(1).map((c) => c.id), commands.slice(0, -1).map((c) => c.id))
+  assert.equal(new Set(next.commands.map((c) => c.id)).size, COMMAND_MAX_COUNT, '不得丢条/重复')
+})
+
+test('C53 置顶与重复 id：只按首次出现处理，不丢其它条目（写校验层本应拒绝重复）', () => {
+  const store = {
+    version: COMMAND_STORE_VERSION,
+    commands: [
+      { id: 'a', title: '甲', content: '正文甲' },
+      { id: 'b', title: '乙', content: '正文乙' },
+      { id: 'a', title: '甲二', content: '正文甲二' },
+    ],
+  }
+  assert.equal(withCommandPinned(store, 'a'), store, '首次出现就在首位 → 不动')
+  const next = withCommandPinned(store, 'b')
+  assert.deepEqual(next.commands.map((c) => [c.id, c.title]), [['b', '乙'], ['a', '甲'], ['a', '甲二']], '不丢重复条目、相对顺序不变')
+})
+
+test('C54 置顶不改输入：冻结 store 与数组时也能正常工作，不抛', () => {
+  const store = pinStore()
+  Object.freeze(store)
+  Object.freeze(store.commands)
+  for (const command of store.commands) Object.freeze(command)
+  const next = withCommandPinned(store, 'c2')
+  assert.deepEqual(next.commands.map((c) => c.id), ['c2', 'c1', 'c3'])
+})
+
+test('C55 置顶文案常量逐字锁定：按钮「置顶」/「已置顶」、成功提示「预存命令已置顶」', () => {
+  assert.equal(COMMAND_PIN_LABEL, '置顶')
+  assert.equal(COMMAND_PINNED_LABEL, '已置顶')
+  assert.equal(COMMAND_PINNED_TEXT, '预存命令已置顶')
 })

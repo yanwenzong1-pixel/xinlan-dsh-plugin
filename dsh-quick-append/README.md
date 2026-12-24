@@ -7,7 +7,7 @@ DSH 输入区（composer）右侧的两个工具按钮：
 
 「LLM优化」打开时，左键会先把草稿交给宿主侧的 LLM 优化（可带图片），再把追加文案接在优化结果之后。
 
-- 当前版本：`0.5.3`（`package.json`）
+- 当前版本：`0.6.2`（`package.json`）
 - 形态：宿主半 `src/index.ts`（提供 `/@dsh-external/dsh-quick-append/api` 与 `/api/optimize`）+
   客户端半 `src/client/index.ts`（插槽 `conversation.input.right`，`order: 10`）
 - 宿主注入：`['webServer', 'llm', 'attachments']`（`src/index.ts:37`）；客户端注入 `['slots']`，
@@ -18,7 +18,7 @@ DSH 输入区（composer）右侧的两个工具按钮：
 | 操作 | 「点击追加」 | 「预存命令」 |
 | --- | --- | --- |
 | 左键 | LLM优化 off：`草稿 + '\n\n' + 追加文案`（空草稿只放文案）；on：先优化再追加 | 按钮**正上方 5px** 拉起菜单；上方放不下自动翻转到下方（四向限位） |
-| 右键 | 打开编辑弹层（编辑/保存本工作区追加文案） | 打开编辑弹窗（列表 + 表单，增/改/删） |
+| 右键 | 打开编辑弹层（编辑/保存本工作区追加文案） | 打开编辑弹窗（列表 + 表单，增/改/删/置顶） |
 | 键盘 | 输入区聚焦时 `Shift+Alt+F` = 左键（`src/client/index.ts:1483`） | 原生 button 可 Tab；Enter/Space = 左键；`Shift+F10` / 菜单键 = 右键（`:1561`） |
 | 阻断 | 解析中拦截并提示 `提示词正在生成，请稍后再试！` | 同样拦截（不绕过既有互斥，`:1145`） |
 
@@ -131,8 +131,12 @@ DSH 输入区（composer）右侧的两个工具按钮：
   插入后焦点与光标落到插入文本末尾（新输入面是 Lexical contenteditable，落位要等一帧）。
 - 删除为**内联两步确认**：第一下只变「确认删除」并起 `DELETE_CONFIRM_MS = 4000` 计时；
   关闭前对未保存变更先问「确定放弃？」，提供「继续编辑」。
+- **置顶（v0.6.2 用户指令）**：每行按钮顺序「置顶/已置顶 → 编辑 → 删除」；首行显示禁用态「已置顶」，其余行「置顶」。
+  点击即把该条**一次性移到最前**（其余相对顺序不变；以后新增仍追加末尾），立即 PUT 宿主并 toast `预存命令已置顶`；
+  保存失败提示 `预存命令保存失败…`（先内存后落盘：本页顺序保留、刷新回退；成功提示只来自真实落盘之后）。
+  不新增存储字段/接口/样式类；不关弹窗、不清草稿与编辑态、不动删除确认；行按 id 做 key，置顶后编辑标记仍跟随原条目。
 - 空数据不展示空菜单，改弹引导 toast：`暂无预存命令，右键『预存命令』可录入指令`（`:60`）。
-- 其它固定文案：`预存命令已保存` / `预存命令已删除`（`:61-62`）。
+- 其它固定文案：`预存命令已保存` / `预存命令已删除` / `预存命令已置顶`（`:109-115`）；置顶按钮文案 `置顶` / `已置顶`（`:112-113`）。
 - 尺寸常量：菜单 `320×260`、弹窗 `380×460`、屏幕边缘留白 `5px`、菜单与按钮间距 `5px`（`:52-56`、`:37`、`:40`）。
 
 ## 五、Toast 文案（锁定，勿改）
@@ -143,6 +147,7 @@ DSH 输入区（composer）右侧的两个工具按钮：
 | 优化任务运行中（常驻） | `正在优化提示词中…`（`:66`） | 不自动消失 |
 | 优化成功 | `优化完成`（`:68`） | 2000ms（`:70`） |
 | 追加保存成功 | `已保存`（`preset-store.ts:24`） | — |
+| 预存命令置顶成功（v0.6.2） | `预存命令已置顶`（`command-store.ts:115`） | — |
 
 ## 六、安装与接入
 
@@ -180,8 +185,9 @@ npm test                                                                # node -
 | `DSH_AUTH_HELPER` | `dsh-auth-cookie.mjs` 绝对路径（给浏览器上下文装 DSH 会话 cookie） | 两个真机脚本启动即报「缺少环境变量」 |
 | `PW_PATH` | `playwright/index.js` 绝对路径 | 同上 |
 
-**本机实测**（2026-10-04）：`node --test` → **240 例 / 240 通过 / 0 跳过**（设了 `DSH_CHECKOUT`）；
-不设 `DSH_CHECKOUT` 时为 **239 通过 / 1 跳过**（跳过的是那条跨仓契约用例，TAP 里明确标出）。
+**本机实测**（2026-12-24）：设了 `DSH_CHECKOUT` 时 `node --test` → **300 例 / 300 通过 / 0 跳过**；
+不设时跳过 1 条跨仓契约用例（`test/shortcut-target.test.mjs`，TAP 里明确标出）。
+v0.6.2 新增：`command-store` C48–C55（置顶纯函数 8 例）、`command-wiring` K19–K21（置顶接线 3 例）、`client-command-bundle` BB2 三处新文案。
 
 `scripts/build.ps1` 先按精确 junction 链接构建依赖（cordis / schemastery / dsh-tools / dsh-llm /
 react / react-dom / dsh-client-ui-slots / dsh-client-ui-conversation / tsdown / @types/node），
@@ -201,7 +207,7 @@ react / react-dom / dsh-client-ui-slots / dsh-client-ui-conversation / tsdown / 
 $env:DSH_AUTH_HELPER = "C:\...\dsh-auth-cookie.mjs"
 $env:PW_PATH         = "C:\...\playwright\index.js"
 node scripts/e2e-preset-workspace.mjs    # 追加文案按工作区隔离（20 项）
-node scripts/e2e-preset-commands.mjs     # 预存命令菜单/弹窗/待办（81 项，含 computed style、几何实测、真实滚轮滚动与待办 T 组）
+node scripts/e2e-preset-commands.mjs     # 预存命令菜单/弹窗/待办/置顶（90 项，含 computed style、几何实测、真实滚轮滚动、待办 T 组、置顶 P 组与数据恢复 P0）
 ```
 
 ## 八、注意事项与坑
@@ -241,11 +247,37 @@ node scripts/e2e-preset-commands.mjs     # 预存命令菜单/弹窗/待办（81
 17. **弹层滚动条被全局隐藏**（`scrollbar-width:none`），内容超出时没有可见滚动提示。
 18. **非 web 平台只有宿主半可用**：客户端声明 `platform: 'web'`，依赖 `createImageBitmap` / `canvas` /
     `localStorage` / `document.createRange`；headless/sdk 场景没有 UI。
+19. **置顶是一次性移到最前（v0.6.2）**：不是长期 pin —— 以后新增命令仍排在末尾；首行按钮禁用「已置顶」。
+    想让别的条目排第一，点那条的「置顶」即可；顺序是宿主全局 commands 数组顺序，菜单与弹窗同源。
+20. **E2E 会写宿主命令与待办仓，但退场原样恢复（v0.6.2 改造）**：`scripts/e2e-preset-commands.mjs` 进场备份
+    `commands.json` 与整个 `dsh-quick-append-todos/` 目录，`finally` 原样写回，并新增 P0 快照核对（当前真机 13 条命令 / 2 个待办文件）；
+    强杀进程仍可能留测试数据，跑前可另存一份。脚本的 T 组仍会在恢复前断言测试期间待办仓被清空。
 
 ## 九、变更记录
 
 以下为历史记录，条目按时间倒序保留原文（**注意 v0.3.0 一节里的「模型/思考强度可在设置里覆盖」
 已被 v0.3.1 的宿主策略单点取代**，勿照该节配置）。
+
+## v0.6.2 — 预存命令「置顶」按钮（2026-12-24）
+
+**用户需求（逐字要点）**：「预存选项的维护弹窗里增加一个一键置顶按钮，这样我就可以控制预存列表的显示顺序了。写的时候注意现有的 ui 规范，做好端到端测试」。
+
+**已确认规则**：每行一个「置顶」按钮（在「编辑」「删除」左侧）；一次性移到最前，其余相对顺序不变、以后新增仍追加末尾；
+首行显示禁用态「已置顶」；点击立即 PUT 宿主并 toast `预存命令已置顶`，失败给错误提示（先内存后落盘）；沿用现有行内按钮规范；
+E2E 脚本先改造为待办目录也备份/恢复再跑真机。
+
+**改了什么**：
+
+- 叶子 `src/lib/command-store.ts`：新增 `withCommandPinned(store, id)`（纯函数/不可变/幂等；首行或未知 id 原样返回同一个对象）与
+  `COMMAND_PIN_LABEL='置顶'` / `COMMAND_PINNED_LABEL='已置顶'` / `COMMAND_PINNED_TEXT='预存命令已置顶'`；不改存储 schema/version。
+- 客户端 `src/client/index.ts`：新增 `pinCommand`（先内存后落盘、串行写盘、失败 `commandWriteFailedText`、成功才 toast；不碰草稿/编辑态/删除确认/弹窗开关）；
+  行渲染带 index，首行禁用「已置顶」，按钮复用 `.dsh-qa-btn`（不新增 CSS/类名/层级）；宿主/接口零改动。
+- 测试：`command-store` C48–C55（8 例）；`command-wiring` K19–K21 + `client-command-bundle` BB2 新文案；`command-dialog-style` 不改继续过。
+- E2E `scripts/e2e-preset-commands.mjs`：进场备份/退场恢复待办目录 + 跑前后字节快照（P0）；新增 P1–P8（初始/置顶生效/首行禁用/编辑保护/刷新与菜单顺序/快速连点/保存失败/视觉布局）；
+  截图 `../docs/180-quick-append-预存命令置顶-20261224.png`；`../docs/169-quick-append-编辑弹窗.png` 同步重拍。
+
+**实测**：`node --test` **300/300**（0 跳过，设 `DSH_CHECKOUT`）；`build.ps1` 0；真机 E2E **90/90**（P0 数据恢复一致：13 条命令 / 2 个待办文件逐字节恢复）。
+详见 [`../docs/180-quick-append-预存命令置顶-20261224.md`](../docs/180-quick-append-预存命令置顶-20261224.md)。
 
 ## v0.6.1 — 待办附件修复 + 预存命令改宿主全局存储（2026-12-11）
 

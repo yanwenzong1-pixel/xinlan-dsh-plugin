@@ -1,0 +1,92 @@
+✔ F1 首屏健康：无 "Failed to load plugins"，两个按钮都在 DOM
+✔ F1b portal 宿主节点挂在 body（且只有一个）　— 1
+✔ F2 仅扳手图标：按钮无可见文字，title/aria-label 均为「预存命令」　— {"text":"","title":"预存命令","aria":"预存命令"}
+✔ F2b 图标为 16x16 描边 2 的 svg（与「点击追加」同尺寸同线宽）　— {"box":"16x16","appendBox":"16x16","stroke":"2"}
+✔ F3 与「点击追加」水平间距恰好 5px，且在其左侧　— gap=5
+✔ F3b 尺寸/圆角/边框/内边距/底色/字色/过渡/光标逐项与「点击追加」一致　— {"box":"26x26","diff":[]}
+✔ F4 无预存命令时左键不打开菜单（零个菜单面板）
+✔ F4b 无数据时弹出引导 toast（原文一致）　— 话 工作区内修改 暂无预存命令，右键『预存命令』可录入指令 DeepSeek-V4.1-Flash 1017 Max 记录今天的关键信息… 记录今天的关键信息…
+✔ F5 右键打开编辑弹窗（面板 + 遮罩都在，且弹窗层级高于遮罩）　— {"dialogZ":"111","maskZ":"110","hostParent":"BODY"}
+✔ F5b 弹窗在视口内（居中定位生效，未被推到屏幕外）
+✔ F6 标题为空点「新增」→ 报错且不写入　— 标题不能为空
+✔ F6b 正文 2001 字（超上限 1 字）→ 报错且不写入　— 正文不能超过 2000 字（当前 2001 字）
+✔ F7 新增落盘：version=1、恰好 1 条、字段只有 id/title/content，正文逐字（含换行）　— {"version":1,"commands":[{"id":"cmd-1kpfohr","title":"E2E-指令甲","content":"E2E-正文甲第一行\nE2E-正文甲第二行"}]}
+✔ F7b 保存后出现成功提示
+✔ F8 关闭弹窗后遮罩与面板都消失（无残留浮层）
+✔ F8b 保存后左键菜单立即出现该条（标题与会话数据同源）　— 预存待办增加待办E2E-指令甲左键插入正文 · 右键录入/编辑管理
+✔ F9 菜单在按钮正上方：下边缘距按钮上边缘 5px、右缘对齐、整体在视口内　— {"gapAbove":5,"rightAligned":true,"panelAbove":true,"insideViewport":true}
+✔ F9b 菜单挂在 body 下：祖先链无 overflow 裁剪、无 transform/filter 改变 fixed 参照系
+✔ F9c 菜单项带完整 title（截断后仍可看全）
+✔ F10 点条目后正文被写入输入区（拼接口径 = 叶子 insertionText，逐字含换行）　— {"before":0,"after":21,"expected":21}
+✔ F10b 菜单随选择关闭（不留悬浮菜单）
+✔ F10c 插入后输入区保持聚焦（用户可直接发送）　— DIV[data-composer-input]
+✔ F10d 光标落在插入文本末尾　— caret=20/20
+✔ F11 resize 关闭菜单
+✔ F11b 菜单外滚动仍关闭菜单（捕获阶段监听）
+✔ F11c 再次点击按钮关闭菜单
+✔ F11d 点击面板外部关闭菜单　— 真实指针点击
+✔ F12 Esc 关闭菜单并把焦点还给按钮
+✔ F12b ↑↓ 导航 + Enter 选择（键盘全链路）　— active=0
+✔ F13 刷新后左键菜单仍有该条（本地持久化）
+✔ F14 点「编辑」把该条回填进表单　— {"filledTitle":"E2E-指令甲","len":21}
+✔ F15 修改落盘：标题变了、正文与 id 未变、条数仍为 1　— "E2E-指令乙"
+✔ F16 未保存就点「关闭」→ 先问（弹窗不关，出现放弃/继续编辑）
+✔ F16b 「继续编辑」保留未保存内容（不丢改动）　— E2E-改了但不保存
+✔ F16c 「放弃」关闭弹窗且不写入（磁盘仍是上一次保存的值）
+✔ F17 第一次点「删除」只进入待确认：按钮变「确认删除」、磁盘未变　— rows=1
+✔ F17b 第二次点才真的删除并落盘　— {"version":1,"commands":[]}
+✔ F17c 删除有成功提示
+✔ P1 置顶初始呈现：3 行顺序保持；首行「已置顶」禁用、其余「置顶」；行内按钮顺序正确；弹窗保持打开　— [{"t":"P-甲","b":["已置顶(禁用)","编辑","删除"]},{"t":"P-乙","b":["置顶","编辑","删除"]},{"t":"P-丙","b":["置顶","编辑","删除"]}]
+✔ P2 点第 3 行「置顶」：行序变 [丙,甲,乙]、宿主顺序同步、toast「预存命令已置顶」、弹窗不关闭、首行变「已置顶」禁用　— {"rows":["P-丙","P-甲","P-乙"],"toast":true}
+✔ P3 首行「已置顶」不可点：按钮 disabled、派发点击后行序/宿主文件不变、无新成功提示　— {"button":{"text":"已置顶","disabled":true},"sameFile":true}
+✔ P4 编辑保护：编辑中被置顶别的条目后，编辑行仍跟甲、草稿保留、关闭先问；放弃后磁盘顺序 [乙,丙,甲] 且甲标题未被改　— {"rows":[["P-乙",false],["P-丙",false],["P-甲",true]],"dirty":"P-甲-未保存","confirm":true,"title":"P-甲"}
+✔ P5 刷新后顺序保持 [乙,丙,甲]；左键菜单顺序一致；点首项插入的是乙的正文　— {"menu":["P-乙","P-丙","P-甲"],"rows":["P-乙","P-丙","P-甲"],"draft":"E2E-正文甲第一行\nE2E-正文甲第二行\n\nE2E-正文甲"}
+✔ P6 快速连点：同一 tick 先点丙再点乙 → 最终行序与宿主顺序均以最后点击为准 [乙,丙,甲]，无错误提示　— {"before":["P-甲","P-乙","P-丙"],"rows":["P-乙","P-丙","P-甲"],"disk":["pin-b","pin-c","pin-a"]}
+✔ P7 保存失败：本页先变 [甲,乙,丙]、出现「预存命令保存失败」、无成功提示、宿主文件未变；刷新后恢复宿主旧顺序 [乙,丙,甲]　— {"rows":["P-甲","P-乙","P-丙"],"restored":["P-乙","P-丙","P-甲"],"sameFile":true,"error":true}
+✔ P8 视觉/布局：置顶与编辑同配方（胶囊 999px / 11px / 相同内边距与颜色；既有的弹窗按钮 7px 14px 覆盖同样生效）；首行禁用半透明；按钮均在弹窗内、无横向溢出、标题省略不折行　— {"firstPin":{"text":"已置顶","disabled":true,"radius":"999px","fontSize":"11px","padding":"7px 14px","borderColor":"rgba(120, 140, 170, 0.18)","background":"rgba(120, 140, 170, 0.08)","opacity":0.5,"inside":true},"secondPin":{"text":"置顶","disabled":false,"radius":"999px","fontSize":"11px","padding":"7px 14px","borderColor":"rgba(120, 140, 170, 0.18)","background":"rgba(120, 140, 170, 0.08)","opacity":1,"inside":true},"secondEdit":{"text":"编辑","disabled":false,"radius":"999px","fontSize":"11px","padding":"7px 14px","borderColor":"rgba(120, 140, 170, 0.18)","background":"rgba(120, 140, 170, 0.08)","opacity":1,"inside":true},"allInside":true,"scroll":[378,378],"titleOverflow":"ellipsis","titleWhite":"nowrap"}
+✔ F18 打开「点击追加」右键弹窗时预存命令菜单被关掉（同一时刻只有一个浮层）　— {"menu":0,"preset":1}
+✔ F18b 既有「快捷追加文案」弹窗功能未受影响（回归）
+✔ F18c 反向：打开预存命令弹窗时「快捷追加文案」弹窗被关掉
+✔ F19 存储损坏时降级为空列表并给出提示（不抛、不白屏）　— 正文乙 工作区内修改 预存命令数据读取失败：已按空列表处理（原有内容无法恢复） DeepSeek-V4.1-Flash 1017 Max 记录今天的关键信息… 记录今天的关键信息…
+✔ F19c 损坏降级后左键走空态引导（不出现空菜单、不报错）
+✔ F19b 部分损坏：能读的留下（1 条）、坏的丢弃并报出条数　— 行 P-正文乙 工作区内修改 预存命令数据有损坏：已忽略 2 条无法识别的记录 DeepSeek-V4.1-Flash 1017 Max 记录今天的关键信息… 记录今天的关键信息…
+✔ F21 20 条时列表内部滚动、面板装得下 head/list/foot、且给出可见的滚动提示（滚动条按规范隐藏）　— {"viewportH":1000,"panelH":344,"panelOverflows":false,"listScrollable":true,"scrollTop":440,"listBottomVsPanelBottom":-52,"headInsidePanel":true,"footInsidePanel":true,"items":20,"lastItemText":"E2E-批量指令-19","lastItemInsidePanel":true,"lastItemHit":true,"footText":"左键插入正文 · 右键录入/编辑滚动查看更多管理"}
+✔ F22 超长标题省略号截断，且完整标题仍可从 title 属性取回　— {"clipped":true,"overflow":"ellipsis","white":"nowrap","titleLen":160}
+✔ F23 快速连点不叠加浮层（最多一个菜单）　— 1
+✔ F24 短视口（900x300）下限位生效：面板坐标非负且不越出视口　— {"top":5,"left":181,"bottom":143,"right":501,"vw":900,"vh":300}
+✔ F25 7 条（用户现场）时面板装下全部内容：不溢出、foot 可见、第 7 条在卡片内且可点、无需滚动　— {"viewportH":1000,"panelH":342,"panelOverflows":false,"listScrollable":false,"scrollTop":0,"listBottomVsPanelBottom":-52,"headInsidePanel":true,"footInsidePanel":true,"items":7,"lastItemText":"E2E-七条-7","lastItemInsidePanel":true,"lastItemHit":true,"footText":"左键插入正文 · 右键录入/编辑管理"}
+✔ F25b 7 条时不给滚动提示（反例：装得下就不该提示还能滚）　— 左键插入正文 · 右键录入/编辑管理
+✔ F26 20 条时给出滚动提示，且滚到底后第 20 条仍在卡片内可点　— {"viewportH":1000,"panelH":344,"panelOverflows":false,"listScrollable":true,"scrollTop":440,"listBottomVsPanelBottom":-52,"headInsidePanel":true,"footInsidePanel":true,"items":20,"lastItemText":"E2E-批量指令-19","lastItemInsidePanel":true,"lastItemHit":true,"footText":"左键插入正文 · 右键录入/编辑滚动查看更多管理"}
+✔ F26b 滚轮在菜单列表内滚动时不关闭菜单，且能滚到最后一条（20 条）　— {"menuOpen":true,"scrollable":true,"scrollTop":440,"lastItemText":"E2E-批量指令-19","lastItemHit":true}
+✔ F27 短视口（900x300）+ 20 条：面板按边距夹紧到视口内，foot 不被挤出、最后一条仍够得着　— {"viewportH":300,"panelH":290,"panelOverflows":false,"listScrollable":true,"scrollTop":494,"listBottomVsPanelBottom":-52,"headInsidePanel":true,"footInsidePanel":true,"items":20,"lastItemText":"E2E-批量指令-19","lastItemInsidePanel":true,"lastItemHit":true,"footText":"左键插入正文 · 右键录入/编辑滚动查看更多管理"}
+✔ F28 宽松视口（1000x1000）+20 条：弹窗不自滚、列表是滚动区且行都在弹窗内、底部操作行在弹窗内且可点　— {"viewportH":1000,"dialogH":460,"dialogInsideViewport":true,"dialogSelfScrolls":false,"bodyScrolls":false,"listScrolls":true,"listInsideDialog":true,"rows":20,"lastRowInsideDialog":true,"footInsideDialog":true,"footButtons":[{"text":"新增","inside":true,"hit":true,"h":32},{"text":"关闭","inside":true,"hit":true,"h":32}],"realOverflowX":[]}
+✔ F29 短视口（1000x460）+20 条：弹窗不越出视口、**底部操作行仍在弹窗内且可点**（滚动由内容区承担）　— {"viewportH":460,"dialogH":396,"dialogInsideViewport":true,"dialogSelfScrolls":false,"bodyScrolls":false,"listScrolls":true,"listInsideDialog":true,"rows":20,"lastRowInsideDialog":true,"footInsideDialog":true,"footButtons":[{"text":"新增","inside":true,"hit":true,"h":32},{"text":"关闭","inside":true,"hit":true,"h":32}],"realOverflowX":[]}
+✔ F30 极矮视口（1000x340）+4 条：底部操作行仍可点，内容区承担滚动（安全阀生效）　— {"viewportH":340,"dialogH":292,"dialogInsideViewport":true,"dialogSelfScrolls":false,"bodyScrolls":true,"listScrolls":true,"listInsideDialog":true,"rows":4,"lastRowInsideDialog":true,"footInsideDialog":true,"footButtons":[{"text":"新增","inside":true,"hit":true,"h":32},{"text":"关闭","inside":true,"hit":true,"h":32}],"realOverflowX":[]}
+✔ F31 长标题：不产生视觉横向溢出（省略号截断），底部按钮仍可点　— {"overflowX":[],"ellipsisOk":{"clipped":true,"textOverflow":"ellipsis","whiteSpace":"nowrap"}}
+✔ F32 短视口（1000x460）+20 条：键盘聚焦输入框后被滚进弹窗可视区，且底部操作行仍可见可点　— {"focused":true,"inputInsideDialog":true,"footInside":true,"footerBtnHit":true}
+✔ F33 0 条边界：弹窗正常渲染（无溢出），底部操作行在弹窗内且可点　— {"viewportH":500,"dialogH":385,"dialogInsideViewport":true,"dialogSelfScrolls":false,"bodyScrolls":false,"listScrolls":null,"listInsideDialog":null,"rows":0,"lastRowInsideDialog":null,"footInsideDialog":true,"footButtons":[{"text":"新增","inside":true,"hit":true,"h":32},{"text":"关闭","inside":true,"hit":true,"h":32}],"realOverflowX":[]}
+✔ G1 遮罩 = 规范值（rgba(9,12,17,0.72) + blur(6px)）　— {"bg":"rgba(9, 12, 17, 0.72)","blur":"blur(6px)"}
+✔ G2 头部骨架：Tab 栏（预存/待办）+ 最右「增加待办」+ 1px 分割线 + 10px 底距　— {"border":"1px rgba(120, 140, 170, 0.18)","pad":"10px","tabs":["预存","待办"],"add":"增加待办"}
+✔ G3 底部操作行与内容分离（1px 上分割线）　— 1px
+✔ G4 输入框 = ct-input（7px 10px / 13px / .15s 过渡）　— {"pad":"7px 10px","font":"13px","transition":"0.15s, 0.15s"}
+✔ G5 主按钮 = ct-button-primary（accent 底 rgb(136,221,68) + 黑字 rgb(10,14,19)）　— {"bg":"rgb(136, 221, 68)","color":"rgb(10, 14, 19)"}
+✔ G6 行内操作按钮是胶囊（999px），与主按钮方角形成层级差　— 999px
+✔ G7 弹窗滚动落在内容区（滚动条隐藏 + overscroll 不外溢）、弹窗自身裁边、高度不超 86vh　— {"scrollbar":"none","overscroll":"contain","dialogOverflow":"hidden","h":369,"vh":1000}
+✔ G8 聚焦态可见：info 边 rgb(100,181,246) + 2px 光环 0.25　— {"border":"rgb(100, 181, 246)","shadow":"rgba(100, 181, 246, 0.25) 0px 0px 0px 2px","active":true}
+✔ G9 "正在编辑"的行用淡紫选中底 + 紫边（与菜单高亮同一语义，一眼可辨）　— {"bg":"rgba(147, 136, 255, 0.14)","border":"rgba(147, 136, 255, 0.36)"}
+✔ G10 菜单项 = ct-menu-item（7px 12px / 圆角 7 / 600 字重），高亮项淡紫底 + 亮字　— {"itemBg":"rgba(147, 136, 255, 0.14)","itemColor":"rgb(230, 233, 239)","itemPad":"7px 12px","itemRadius":"7px","itemWeight":"600","headBorder":"1px"}
+✔ G11 面板截图已落盘（供人工目视；仅截面板本身，不含宿主页面内容）　— [30470,10938]
+✔ T0 宿主待办 API 可用 + 历史待办已清理（GET /todos）　— {"status":200,"historic":1,"disk":0}
+✔ T1 菜单头部：左侧「预存/待办」Tab + 最右「增加待办」（原「N 条」计数已下线）　— {"tabs":["预存","待办"],"add":"增加待办","hasCount":false}
+✔ T2 切到「待办」Tab：空态引导出现（点「增加待办」存当前输入区）　— 还没有待办：点右上角「增加待办」把当前输入框内容存起来
+✔ T3「增加待办」：正文落本地文件仓、输入区被清空、菜单切到「待办」并出现该条　— {"disk":1,"textMatch":true,"draftAfter":0,"rows":1}
+✔ T4「取回并消费」：输入区恢复原文、该条待办被删除（磁盘 + API 均 0）、浮层收起　— {"textMatch":true,"api":0,"disk":0,"menu":0}
+✔ T5 覆盖确认：输入区非空时先问（含"不可恢复"）；取消后待办保留　— {"confirm":"取回会覆盖输入框现有内容，且该待办会被删除（不可恢复），继续？取消确定","stillThere":true}
+✔ T6 附件取回：正文覆盖 + 图片挂回输入区 + 该条被消费（API/磁盘均 0）　— {"draft":"API-附件待办","imagesBefore":0,"imagesAfter":1,"api":0,"disk":0}
+✔ T7 宿主校验：空内容/坏 base64 一律 400 + 可读原因（不静默、不落盘）　— {"empty":"输入框里没有可存的内容（先写点文字或贴图）","bad":"第 1 个附件内容不是合法 base64"}
+✔ T8 弹窗侧同样有两 Tab；「待办」空态与菜单同源　— {"tabs":["预存","待办"],"text":"还没有待办：点右上角「增加待办」把当前输入框内容存起来"}
+✔ T9 收尾：待办文件仓已清空（持久化目录无残留）　— {"disk":0}
+✔ F20 无本组件相关控制台错误
+✔ P0 E2E 数据安全：跑完后命令文件与待办目录逐字节恢复原样　— {"commandsSame":true,"todoSame":true,"todoFiles":2}
+
+✅ 「预存命令」真机验收：90/90 通过

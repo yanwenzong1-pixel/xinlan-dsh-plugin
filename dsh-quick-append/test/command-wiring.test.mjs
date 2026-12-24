@@ -245,3 +245,65 @@ test('K18 「点击追加」既有行为逐条未变（回归锁）', () => {
   assert.match(raw, /isComposerInputPoint/, '快捷键输入面判定不得改动')
   assert.ok(!code.includes('STORAGE_KEY'), '旧单键常量不得复活')
 })
+
+// ── K19..K21 「预存命令置顶」（v0.6.2 用户指令）──────────────────────────────
+test('K19 置顶 handler：走叶子 withCommandPinned；首行/未知 id 早退；先内存后落盘；失败可见且不报成功；不碰草稿/确认态', () => {
+  const pinBody = bodyFrom('const pinCommand = useCallback(', 'const selectCommand = useCallback(')
+  const pinCode = pinBody.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')
+  assert.match(raw, /withCommandPinned,/, '客户端必须 import 叶子 withCommandPinned')
+  assert.match(pinCode, /currentCommandStore\(\)/, '必须以当前整包为基准')
+  assert.match(pinCode, /withCommandPinned\(store, id\)/, '必须走叶子纯函数计算新顺序')
+  assert.match(pinCode, /if \(next === store\) return/, '已在首位/未知 id 必须早退（不写盘、不提示）')
+  const atOptimistic = pinCode.indexOf('cachedCommandStore = next')
+  const atRevision = pinCode.indexOf('setCommandRevision')
+  const atPersist = pinCode.indexOf('await persistCommandStore(next)')
+  const atSuccessToast = pinCode.indexOf('showToast(COMMAND_PINNED_TEXT)')
+  assert.ok(atOptimistic > 0 && atRevision > atOptimistic && atPersist > atRevision, '顺序必须是：先改内存 → 刷新列表 → 再落盘')
+  assert.ok(atSuccessToast > atPersist, '成功提示必须来自真实落盘之后（不得先喊成功）')
+  assert.match(pinCode, /catch \(error\) \{[\s\S]*?setCommandError\(commandWriteFailedText\(error\)\)[\s\S]*?return/, '落盘失败必须可见提示并返回，不得继续弹成功')
+  assert.match(pinCode, /COMMAND_PINNED_TEXT/, '成功提示必须用叶子常量')
+  for (const forbidden of ['setCommandDraft(', 'setEditingCommandId(', 'setDeleteConfirm(', 'setDiscardConfirm(', 'setCommandDialogOpen(', 'resetCommandDraft(', 'setDialogTab(', 'withCommandUpdated(', 'withCommandAdded(', 'withCommandRemoved(', 'fetch(']) {
+    assert.ok(!pinCode.includes(forbidden), `置顶不得顺带改动其它状态/走其它写入路径：命中 ${forbidden}`)
+  }
+})
+
+test('K20 行内按钮：每行「置顶/已置顶 → 编辑 → 删除」；首位禁用「已置顶」；复用既有 dsh-qa-btn、无新样式类', () => {
+  assert.match(raw, /COMMAND_PIN_LABEL,/, '必须 import 置顶按钮文案常量')
+  assert.match(raw, /COMMAND_PINNED_LABEL,/, '必须 import 已置顶按钮文案常量')
+  assert.match(raw, /COMMAND_PINNED_TEXT,/, '必须 import 置顶成功提示常量')
+  assert.match(code, /commandList\.map\(\(command, index\) => \{/, '列表必须带 index 才能判断首行')
+  assert.match(code, /const pinned = index === 0/, '首行判定必须在渲染处（index 0）')
+  const pinAt = code.indexOf('pinCommand(command.id)')
+  const editAt = code.indexOf('beginEditCommand(command)')
+  const delAt = code.indexOf('requestDeleteCommand(command.id)')
+  assert.ok(pinAt > 0 && editAt > pinAt && delAt > editAt, '按钮顺序必须是：置顶 → 编辑 → 删除')
+  assert.match(raw, /disabled: pinned/, '首行按钮必须设为 disabled')
+  assert.match(raw, /pinned \? COMMAND_PINNED_LABEL : COMMAND_PIN_LABEL/, '按钮文案必须按首行分支走叶子常量')
+  assert.match(raw, /onClick: \(\) => \{ void pinCommand\(command\.id\) \}/, '点击必须调置顶 handler')
+  const pinButton = bodyFrom('const pinned = index === 0', 'beginEditCommand(command)')
+  assert.ok(pinButton.includes("className: 'dsh-qa-btn'"), '置顶按钮必须复用既有行内按钮类 dsh-qa-btn（胶囊样式由 .dsh-qa-cmd-row .dsh-qa-btn 继承）')
+  assert.ok(pinButton.includes('disabled: pinned'), '禁用态必须在首行按钮上')
+  assert.match(code, /COMMAND_PIN_LABEL/, '必须使用叶子按钮文案')
+  assert.equal((code.match(/COMMAND_PIN_LABEL/g) ?? []).length, 2, '「置顶」只在 import 与行按钮两处出现（空态/待办 Tab 不得出现）')
+  assert.equal((code.match(/COMMAND_PINNED_LABEL/g) ?? []).length, 2, '「已置顶」只在 import 与行按钮两处出现')
+  assert.equal((code.match(/pinCommand\(/g) ?? []).length, 1, 'pinCommand 只在行按钮绑定一处')
+  assert.ok(!raw.includes('.dsh-qa-pin') && !raw.includes('dsh-qa-pin '), '不得另起一套置顶按钮样式类')
+})
+
+test('K21 回归锁：置顶不关弹窗、不动编辑标记/表单/空态/待办 Tab；既有编辑/删除入口保持不变', () => {
+  const pinBody = bodyFrom('const pinCommand = useCallback(', 'const selectCommand = useCallback(')
+  const pinCode = pinBody.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')
+  for (const token of ['closeCommandDialog', 'setCommandDialogOpen', 'setCommandDraft', 'setEditingCommandId', 'setDeleteConfirm', 'setDiscardConfirm', 'setDialogTab', 'beginEditCommand', 'requestDeleteCommand']) {
+    assert.ok(!pinCode.includes(token), `置顶 handler 不得触碰 ${token}（编辑草稿/删除确认/弹窗开关必须保留）`)
+  }
+  assert.match(raw, /key: command\.id, className: 'dsh-qa-cmd-row' \+ \(command\.id === editingCommandId \? ' on' : ''\)/, '行 key 与编辑高亮必须保持原样（置顶后 .on 仍跟随原条目）')
+  assert.match(raw, /beginEditCommand\(command\)/, '编辑入口不得改动')
+  assert.match(raw, /requestDeleteCommand\(command\.id\)/, '删除入口不得改动')
+  assert.match(raw, /'还没有预存命令：填好下面的标题与正文，点「新增」'/, '空态引导不得改动')
+  assert.match(raw, /COMMAND_PINNED_TEXT,/, '成功提示常量必须从叶子引入（不得在客户端另抄字符串）')
+  assert.ok(!code.includes('预存命令已置顶'), '客户端不得硬编码成功提示（必须用叶子 COMMAND_PINNED_TEXT）')
+  assert.ok(!code.includes("'已置顶'"), '客户端不得硬编码「已置顶」（必须用叶子 COMMAND_PINNED_LABEL）')
+  // 待办 Tab：内容分支与页脚提示保持原样（K20 已锁「置顶」文案与 pinCommand 各只出现一次）
+  assert.match(raw, /\) : createElement\('div', \{ className: 'dsh-qa-body' \}, renderTodoRows\(\)\),/, '待办 Tab 内容分支不得改动/不得加入置顶入口')
+  assert.match(raw, /TODO_LIST_HINT/, '待办页脚提示必须保持原样')
+})

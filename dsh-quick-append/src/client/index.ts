@@ -99,6 +99,9 @@ import {
   COMMAND_EMPTY_TOAST,
   COMMAND_SAVED_TEXT,
   COMMAND_DELETED_TEXT,
+  COMMAND_PIN_LABEL,
+  COMMAND_PINNED_LABEL,
+  COMMAND_PINNED_TEXT,
   DELETE_CONFIRM_MS,
   commandsOf,
   commandOf,
@@ -107,6 +110,7 @@ import {
   withCommandAdded,
   withCommandUpdated,
   withCommandRemoved,
+  withCommandPinned,
   validateCommandDraft,
   commandDraftOf,
   commandDraftDirty,
@@ -1625,6 +1629,27 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
     showToast(COMMAND_DELETED_TEXT)
   }, [deleteConfirm, editingCommandId, showToast])
 
+  /**
+   * 置顶（v0.6.2 用户指令）：把目标条目一次性移到最前；立即落盘。
+   * 与保存/删除同口径：先内存后落盘；失败可见提示（本页顺序保留，刷新回退）；成功才 toast。
+   * 不动表单草稿/编辑态/删除确认/放弃确认；弹窗保持打开。
+   */
+  const pinCommand = useCallback(async (id: string): Promise<void> => {
+    const store = currentCommandStore()
+    const next = withCommandPinned(store, id)
+    if (next === store) return // 已在首位/未知 id：不写盘、不提示
+    cachedCommandStore = next
+    setCommandRevision((n) => n + 1)
+    try {
+      await persistCommandStore(next)
+    } catch (error) {
+      setCommandError(commandWriteFailedText(error))
+      return
+    }
+    setCommandError(null)
+    showToast(COMMAND_PINNED_TEXT)
+  }, [showToast])
+
   const selectCommand = useCallback((command: StoredCommand): void => {
     inputActions.setDraft(insertionText(currentDraft, command.content))
     closeCommandMenu(false)
@@ -2435,12 +2460,23 @@ function QuickAppendButton({ useInput, useSession, useWorkspaces, inputActions, 
                   : createElement(
                       'div',
                       { className: 'dsh-qa-cmd-list' },
-                      commandList.map((command) => {
+                      commandList.map((command, index) => {
                         const armed = isDeleteConfirmActive(deleteConfirm, command.id, Date.now())
+                        const pinned = index === 0
                         return createElement(
                           'div',
                           { key: command.id, className: 'dsh-qa-cmd-row' + (command.id === editingCommandId ? ' on' : '') },
                           createElement('span', { className: 'dsh-qa-cmd-title', title: command.title }, command.title),
+                          createElement(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'dsh-qa-btn',
+                              disabled: pinned,
+                              onClick: () => { void pinCommand(command.id) },
+                            },
+                            pinned ? COMMAND_PINNED_LABEL : COMMAND_PIN_LABEL,
+                          ),
                           createElement(
                             'button',
                             { type: 'button', className: 'dsh-qa-btn', onClick: () => beginEditCommand(command) },
