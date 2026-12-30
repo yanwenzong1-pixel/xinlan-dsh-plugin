@@ -85,11 +85,12 @@ dsh plugin --profile web add ./dsh-dialogue-alert-message
 
 | 别名 | 目录 | 包名 | 版本 | 一句话 |
 | --- | --- | --- | --- | --- |
-| ⚡ 闪电追加 | [`dsh-quick-append/`](dsh-quick-append/README.md) | `@dsh-external/dsh-quick-append` | 0.6.0 | 输入框「快速追加」+ 预存命令菜单/编辑弹窗 + 「待办」Tab（输入区内容存本地文件仓，取回后消费） |
+| ⚡ 闪电追加 | [`dsh-quick-append/`](dsh-quick-append/README.md) | `@dsh-external/dsh-quick-append` | 0.6.2 | 输入框「快速追加」+ 预存命令菜单/编辑弹窗 + 「待办」Tab（输入区内容存本地文件仓，取回后消费） |
 | 🧩 一键派活 | [`dsh-ptc-task/`](dsh-ptc-task/README.md) | `@dsh-external/dsh-ptc-task` | 0.1.0 | 向宿主注册 `ptc_task` 工具，把整件事交给 PTC 作用域子代理 |
-| 🔔 报警铃铛 | [`dsh-dialogue-alert-message/`](dsh-dialogue-alert-message/README.md) | `@dsh-external/dsh-dialogue-alert-message` | 0.3.2 | 对话中断分级报警 + 侧栏对话数与余额显示 + 运行中会话队列概览弹窗（空间不够自动收成图标；长连接推送 + 45s 兜底） |
+| 🔔 报警铃铛 | [`dsh-dialogue-alert-message/`](dsh-dialogue-alert-message/README.md) | `@dsh-external/dsh-dialogue-alert-message` | 0.4.0 | 对话中断分级报警 + 侧栏对话数与余额显示 + 运行中会话队列概览弹窗（含只读「即将执行」日程区块；空间不够自动收成图标；长连接推送 + 45s 兜底） |
 | 🧭 全自动派发 | [`dsh-auto-dispatch-specification/`](dsh-auto-dispatch-specification/README.md) | —（工作流规格包） | v1 | 用户决策 → 待办维护 → 执行槽位的自动派发链路；作者环境实测缓存命中 99.6%、约 ¥5.47/亿 token；监控 dashboard 需自建 |
 | 🐟 动画桌宠（作者自用） | [`dsh-anime-desktop-pet/`](dsh-anime-desktop-pet/README.md) | `@dsh-external/dsh-anime-desktop-pet` | 0.9.8 | 作者自己使用的简单桌宠+装饰，无推荐功能；v0.9.8 起默认隐藏，按 Ctrl+Shift+F12 显示。 |
+| 🧰 工作区快捷图标 | [`dsh-workspace-quick-icons/`](dsh-workspace-quick-icons/README.md) | `@dsh-external/dsh-workspace-quick-icons` | 1.0.0 | 把便签、实时持仓、T-one、自动编程监控面板收进工作区标题行的紧凑图标组（最多 8 个，放不下进「更多」菜单） |
 
 ### ⚡ 闪电追加 · [详细说明](dsh-quick-append/README.md)
 
@@ -128,6 +129,7 @@ dsh plugin --profile web add ./dsh-dialogue-alert-message
 - **v0.2.4 修「http 换长链后余额数字消失」**：v0.2.3-push 把 1s 轮询改成长连接推送时，宿主侧在 isolate fiber 里直读未 `inject` 的 `typertGateway`，抛错被 `apply` 兜底吞掉 ⇒ 之后的 Web API 路由/余额定时器都没注册，客户端只能拿到 404。现在 gateway 改为 `ctx.get()` 惰性可选读取（网关晚到自动接上、push 失败不提交签名下个 tick 重试），推送块独立 try/catch——推送不可用绝不影响 Web API/余额/报警；客户端首拉失败会按 0/1/3/10s 退避重试。
 - 报警走本插件自包含通道（宿主队列 `/api/alarm` → 客户端 WebAudio + ack），不依赖任何第三方插件。
 - **运行中会话队列概览**：点击侧栏底部状态栏（对话数 / 余额），在它上方弹出「运行中会话」只读小弹窗，按工作区分组列出正在运行的会话，右侧徽标显示排队任务数（`排队 N`；队列为 0 显示 `运行中`）。只有点状态栏能开关，点外部或按 Esc 不关闭；不写队列、不控制会话。
+- **v0.4.0**：弹窗高度改为 75vh 安全上限 + 固定标题 + 内部双滚动（运行中列表 / 「即将执行」日程各自滚动，页面本身不滚）；新增只读「即将执行」区块，显示所有会话未来 10 分钟的定时任务（倒计时 + 单一 1s 时钟），窄屏自动回退；不新增 RPC/推送/存储。
 
 ![运行中会话队列概览](docs/queue-overview-20261223/running-sessions-queue-overview.png)
 
