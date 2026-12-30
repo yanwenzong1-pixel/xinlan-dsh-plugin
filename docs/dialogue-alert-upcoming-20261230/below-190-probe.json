@@ -1,0 +1,344 @@
+[
+ {
+  "h": 180,
+  "panel": {
+   "y": 8,
+   "bottom": 101,
+   "h": 93,
+   "clientHeight": 91,
+   "scrollHeight": 98,
+   "contentOverflow": 7
+  },
+  "running": {
+   "y": 41,
+   "bottom": 41,
+   "h": 0,
+   "clientHeight": 0,
+   "scrollHeight": 12160
+  },
+  "section": {
+   "y": 47,
+   "bottom": 97,
+   "h": 50,
+   "maxHeight": "50px",
+   "clientHeight": 50,
+   "scrollHeight": 50
+  },
+  "trigger": {
+   "y": 109,
+   "bottom": 139,
+   "h": 30
+  },
+  "visibleClipPx": 0,
+  "sectionOverlapsPaddingPx": 7,
+  "doc": {
+   "scrollHeight": 180,
+   "innerHeight": 180,
+   "scrollWidth": 320
+  }
+ },
+ {
+  "h": 179,
+  "panel": {
+   "y": 8,
+   "bottom": 100,
+   "h": 92,
+   "clientHeight": 90,
+   "scrollHeight": 98,
+   "contentOverflow": 8
+  },
+  "running": {
+   "y": 41,
+   "bottom": 41,
+   "h": 0,
+   "clientHeight": 0,
+   "scrollHeight": 12160
+  },
+  "section": {
+   "y": 47,
+   "bottom": 97,
+   "h": 50,
+   "maxHeight": "50px",
+   "clientHeight": 50,
+   "scrollHeight": 50
+  },
+  "trigger": {
+   "y": 108,
+   "bottom": 138,
+   "h": 30
+  },
+  "visibleClipPx": 0,
+  "sectionOverlapsPaddingPx": 8,
+  "doc": {
+   "scrollHeight": 179,
+   "innerHeight": 179,
+   "scrollWidth": 320
+  }
+ },
+ {
+  "h": 178,
+  "panel": {
+   "y": 8,
+   "bottom": 99,
+   "h": 91,
+   "clientHeight": 89,
+   "scrollHeight": 98,
+   "contentOverflow": 9
+  },
+  "running": {
+   "y": 41,
+   "bottom": 41,
+   "h": 0,
+   "clientHeight": 0,
+   "scrollHeight": 12160
+  },
+  "section": {
+   "y": 47,
+   "bottom": 97,
+   "h": 50,
+   "maxHeight": "50px",
+   "clientHeight": 50,
+   "scrollHeight": 50
+  },
+  "trigger": {
+   "y": 107,
+   "bottom": 137,
+   "h": 30
+  },
+  "visibleClipPx": 0,
+  "sectionOverlapsPaddingPx": 9,
+  "doc": {
+   "scrollHeight": 178,
+   "innerHeight": 178,
+   "scrollWidth": 320
+  }
+ },
+ {
+  "h": 177,
+  "panel": {
+   "y": 8,
+   "bottom": 98,
+   "h": 90,
+   "clientHeight": 88,
+   "scrollHeight": 98,
+   "contentOverflow": 10
+  },
+  "running": {
+   "y": 41,
+   "bottom": 41,
+   "h": 0,
+   "clientHeight": 0,
+   "scrollHeight": 12160
+  },
+  "section": {
+   "y": 47,
+   "bottom": 97,
+   "h": 50,
+   "maxHeight": "50px",
+   "clientHeight": 50,
+   "scrollHeight": 50
+  },
+  "trigger": {
+   "y": 106,
+   "bottom": 136,
+   "h": 30
+  },
+  "visibleClipPx": 0,
+  "sectionOverlapsPaddingPx": 10,
+  "doc": {
+   "scrollHeight": 177,
+   "innerHeight": 177,
+   "scrollWidth": 320
+  }
+ },
+ {
+  "h": 176,
+  "panel": {
+   "y": 8,
+   "bottom": 97,
+   "h": 89,
+   "clientHeight": 87,
+   "scrollHeight": 98,
+   "contentOverflow": 11
+  },
+  "running": {
+   "y": 41,
+   "bottom": 41,
+   "h": 0,
+   "clientHeight": 0,
+   "scrollHeight": 12160
+  },
+  "section": {
+   "y": 47,
+   "bottom": 97,
+   "h": 50,
+   "maxHeight": "50px",
+   "clientHeight": 50,
+   "scrollHeight": 50
+  },
+  "trigger": {
+   "y": 105,
+   "bottom": 135,
+   "h": 30
+  },
+  "visibleClipPx": 1,
+  "sectionOverlapsPaddingPx": 11,
+  "doc": {
+   "scrollHeight": 176,
+   "innerHeight": 176,
+   "scrollWidth": 320
+  }
+ },
+ {
+  "h": 175,
+  "panel": {
+   "y": 8,
+   "bottom": 96,
+   "h": 88,
+   "clientHeight": 86,
+   "scrollHeight": 98,
+   "contentOverflow": 12
+  },
+  "running": {
+   "y": 41,
+   "bottom": 41,
+   "h": 0,
+   "clientHeight": 0,
+   "scrollHeight": 12160
+  },
+  "section": {
+   "y": 47,
+   "bottom": 97,
+   "h": 50,
+   "maxHeight": "50px",
+   "clientHeight": 50,
+   "scrollHeight": 50
+  },
+  "trigger": {
+   "y": 104,
+   "bottom": 134,
+   "h": 30
+  },
+  "visibleClipPx": 2,
+  "sectionOverlapsPaddingPx": 12,
+  "doc": {
+   "scrollHeight": 175,
+   "innerHeight": 175,
+   "scrollWidth": 320
+  }
+ },
+ {
+  "h": 174,
+  "panel": {
+   "y": 8,
+   "bottom": 95,
+   "h": 87,
+   "clientHeight": 85,
+   "scrollHeight": 98,
+   "contentOverflow": 13
+  },
+  "running": {
+   "y": 41,
+   "bottom": 41,
+   "h": 0,
+   "clientHeight": 0,
+   "scrollHeight": 12160
+  },
+  "section": {
+   "y": 47,
+   "bottom": 97,
+   "h": 50,
+   "maxHeight": "50px",
+   "clientHeight": 50,
+   "scrollHeight": 50
+  },
+  "trigger": {
+   "y": 103,
+   "bottom": 133,
+   "h": 30
+  },
+  "visibleClipPx": 3,
+  "sectionOverlapsPaddingPx": 13,
+  "doc": {
+   "scrollHeight": 174,
+   "innerHeight": 174,
+   "scrollWidth": 320
+  }
+ },
+ {
+  "h": 170,
+  "panel": {
+   "y": 8,
+   "bottom": 91,
+   "h": 83,
+   "clientHeight": 81,
+   "scrollHeight": 98,
+   "contentOverflow": 17
+  },
+  "running": {
+   "y": 41,
+   "bottom": 41,
+   "h": 0,
+   "clientHeight": 0,
+   "scrollHeight": 12160
+  },
+  "section": {
+   "y": 47,
+   "bottom": 97,
+   "h": 50,
+   "maxHeight": "50px",
+   "clientHeight": 50,
+   "scrollHeight": 50
+  },
+  "trigger": {
+   "y": 99,
+   "bottom": 129,
+   "h": 30
+  },
+  "visibleClipPx": 7,
+  "sectionOverlapsPaddingPx": 17,
+  "doc": {
+   "scrollHeight": 170,
+   "innerHeight": 170,
+   "scrollWidth": 320
+  }
+ },
+ {
+  "h": 160,
+  "panel": {
+   "y": 8,
+   "bottom": 81,
+   "h": 73,
+   "clientHeight": 71,
+   "scrollHeight": 98,
+   "contentOverflow": 27
+  },
+  "running": {
+   "y": 41,
+   "bottom": 41,
+   "h": 0,
+   "clientHeight": 0,
+   "scrollHeight": 12160
+  },
+  "section": {
+   "y": 47,
+   "bottom": 97,
+   "h": 50,
+   "maxHeight": "50px",
+   "clientHeight": 50,
+   "scrollHeight": 50
+  },
+  "trigger": {
+   "y": 89,
+   "bottom": 119,
+   "h": 30
+  },
+  "visibleClipPx": 17,
+  "sectionOverlapsPaddingPx": 27,
+  "doc": {
+   "scrollHeight": 160,
+   "innerHeight": 160,
+   "scrollWidth": 320
+  }
+ }
+]

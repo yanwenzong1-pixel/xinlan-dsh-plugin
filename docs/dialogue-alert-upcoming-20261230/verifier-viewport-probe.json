@@ -1,0 +1,1734 @@
+{
+  "errors": [],
+  "results": [
+    {
+      "name": "w320h300",
+      "rowStyle": {
+        "bottom": "40px"
+      },
+      "viewport": {
+        "w": 320,
+        "h": 300
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 212,
+        "bottom": 220,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 210,
+        "scrollHeight": 210,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 104,
+        "w": 266,
+        "h": 22,
+        "bottom": 126,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 104,
+        "w": 266,
+        "h": 105,
+        "bottom": 209,
+        "right": 285,
+        "maxHeight": "105px",
+        "overflow": "hidden",
+        "clientHeight": 105,
+        "scrollHeight": 105
+      },
+      "list": {
+        "x": 19,
+        "y": 126,
+        "w": 266,
+        "h": 83,
+        "bottom": 209,
+        "right": 285,
+        "clientHeight": 83,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 57,
+        "bottom": 98,
+        "right": 285,
+        "clientHeight": 57,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 322,
+        "w": 266,
+        "h": 28,
+        "bottom": 350,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": -11,
+      "lastRowVsPanelBottom": 130,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": false,
+      "doc": {
+        "scrollHeight": 300,
+        "innerHeight": 300,
+        "scrollWidth": 320,
+        "innerWidth": 320
+      }
+    },
+    {
+      "name": "w320h240",
+      "rowStyle": {
+        "bottom": "40px"
+      },
+      "viewport": {
+        "w": 320,
+        "h": 240
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 152,
+        "bottom": 160,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 150,
+        "scrollHeight": 150,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 65,
+        "w": 266,
+        "h": 22,
+        "bottom": 87,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 65,
+        "w": 266,
+        "h": 84,
+        "bottom": 149,
+        "right": 285,
+        "maxHeight": "84px",
+        "overflow": "hidden",
+        "clientHeight": 84,
+        "scrollHeight": 84
+      },
+      "list": {
+        "x": 19,
+        "y": 87,
+        "w": 266,
+        "h": 62,
+        "bottom": 149,
+        "right": 285,
+        "clientHeight": 62,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 18,
+        "bottom": 59,
+        "right": 285,
+        "clientHeight": 18,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 283,
+        "w": 266,
+        "h": 28,
+        "bottom": 311,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": -11,
+      "lastRowVsPanelBottom": 151,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": false,
+      "doc": {
+        "scrollHeight": 240,
+        "innerHeight": 240,
+        "scrollWidth": 320,
+        "innerWidth": 320
+      }
+    },
+    {
+      "name": "w320h200",
+      "rowStyle": {
+        "bottom": "40px"
+      },
+      "viewport": {
+        "w": 320,
+        "h": 200
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 112,
+        "bottom": 120,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 110,
+        "scrollHeight": 118,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 22,
+        "bottom": 69,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 70,
+        "bottom": 117,
+        "right": 285,
+        "maxHeight": "70px",
+        "overflow": "hidden",
+        "clientHeight": 70,
+        "scrollHeight": 70
+      },
+      "list": {
+        "x": 19,
+        "y": 69,
+        "w": 266,
+        "h": 48,
+        "bottom": 117,
+        "right": 285,
+        "clientHeight": 48,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 0,
+        "bottom": 41,
+        "right": 285,
+        "clientHeight": 0,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 265,
+        "w": 266,
+        "h": 28,
+        "bottom": 293,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": -3,
+      "lastRowVsPanelBottom": 173,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": true,
+      "doc": {
+        "scrollHeight": 200,
+        "innerHeight": 200,
+        "scrollWidth": 320,
+        "innerWidth": 320
+      }
+    },
+    {
+      "name": "w320h190",
+      "rowStyle": {
+        "bottom": "40px"
+      },
+      "viewport": {
+        "w": 320,
+        "h": 190
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 102,
+        "bottom": 110,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 100,
+        "scrollHeight": 115,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 22,
+        "bottom": 69,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 66.5,
+        "bottom": 113.5,
+        "right": 285,
+        "maxHeight": "66.5px",
+        "overflow": "hidden",
+        "clientHeight": 67,
+        "scrollHeight": 67
+      },
+      "list": {
+        "x": 19,
+        "y": 69,
+        "w": 266,
+        "h": 44.5,
+        "bottom": 113.5,
+        "right": 285,
+        "clientHeight": 45,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 0,
+        "bottom": 41,
+        "right": 285,
+        "clientHeight": 0,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 265,
+        "w": 266,
+        "h": 28,
+        "bottom": 293,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": 3.5,
+      "lastRowVsPanelBottom": 183,
+      "clippedByPanel": true,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": true,
+      "doc": {
+        "scrollHeight": 190,
+        "innerHeight": 190,
+        "scrollWidth": 320,
+        "innerWidth": 320
+      }
+    },
+    {
+      "name": "w360h300",
+      "rowStyle": {
+        "bottom": "40px"
+      },
+      "viewport": {
+        "w": 360,
+        "h": 300
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 212,
+        "bottom": 220,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 210,
+        "scrollHeight": 210,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 104,
+        "w": 266,
+        "h": 22,
+        "bottom": 126,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 104,
+        "w": 266,
+        "h": 105,
+        "bottom": 209,
+        "right": 285,
+        "maxHeight": "105px",
+        "overflow": "hidden",
+        "clientHeight": 105,
+        "scrollHeight": 105
+      },
+      "list": {
+        "x": 19,
+        "y": 126,
+        "w": 266,
+        "h": 83,
+        "bottom": 209,
+        "right": 285,
+        "clientHeight": 83,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 57,
+        "bottom": 98,
+        "right": 285,
+        "clientHeight": 57,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 322,
+        "w": 266,
+        "h": 28,
+        "bottom": 350,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": -11,
+      "lastRowVsPanelBottom": 130,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": false,
+      "doc": {
+        "scrollHeight": 300,
+        "innerHeight": 300,
+        "scrollWidth": 360,
+        "innerWidth": 360
+      }
+    },
+    {
+      "name": "w360h240",
+      "rowStyle": {
+        "bottom": "40px"
+      },
+      "viewport": {
+        "w": 360,
+        "h": 240
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 152,
+        "bottom": 160,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 150,
+        "scrollHeight": 150,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 65,
+        "w": 266,
+        "h": 22,
+        "bottom": 87,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 65,
+        "w": 266,
+        "h": 84,
+        "bottom": 149,
+        "right": 285,
+        "maxHeight": "84px",
+        "overflow": "hidden",
+        "clientHeight": 84,
+        "scrollHeight": 84
+      },
+      "list": {
+        "x": 19,
+        "y": 87,
+        "w": 266,
+        "h": 62,
+        "bottom": 149,
+        "right": 285,
+        "clientHeight": 62,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 18,
+        "bottom": 59,
+        "right": 285,
+        "clientHeight": 18,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 283,
+        "w": 266,
+        "h": 28,
+        "bottom": 311,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": -11,
+      "lastRowVsPanelBottom": 151,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": false,
+      "doc": {
+        "scrollHeight": 240,
+        "innerHeight": 240,
+        "scrollWidth": 360,
+        "innerWidth": 360
+      }
+    },
+    {
+      "name": "w360h200",
+      "rowStyle": {
+        "bottom": "40px"
+      },
+      "viewport": {
+        "w": 360,
+        "h": 200
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 112,
+        "bottom": 120,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 110,
+        "scrollHeight": 118,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 22,
+        "bottom": 69,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 70,
+        "bottom": 117,
+        "right": 285,
+        "maxHeight": "70px",
+        "overflow": "hidden",
+        "clientHeight": 70,
+        "scrollHeight": 70
+      },
+      "list": {
+        "x": 19,
+        "y": 69,
+        "w": 266,
+        "h": 48,
+        "bottom": 117,
+        "right": 285,
+        "clientHeight": 48,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 0,
+        "bottom": 41,
+        "right": 285,
+        "clientHeight": 0,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 265,
+        "w": 266,
+        "h": 28,
+        "bottom": 293,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": -3,
+      "lastRowVsPanelBottom": 173,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": true,
+      "doc": {
+        "scrollHeight": 200,
+        "innerHeight": 200,
+        "scrollWidth": 360,
+        "innerWidth": 360
+      }
+    },
+    {
+      "name": "w360h190",
+      "rowStyle": {
+        "bottom": "40px"
+      },
+      "viewport": {
+        "w": 360,
+        "h": 190
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 102,
+        "bottom": 110,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 100,
+        "scrollHeight": 115,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 22,
+        "bottom": 69,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 66.5,
+        "bottom": 113.5,
+        "right": 285,
+        "maxHeight": "66.5px",
+        "overflow": "hidden",
+        "clientHeight": 67,
+        "scrollHeight": 67
+      },
+      "list": {
+        "x": 19,
+        "y": 69,
+        "w": 266,
+        "h": 44.5,
+        "bottom": 113.5,
+        "right": 285,
+        "clientHeight": 45,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 0,
+        "bottom": 41,
+        "right": 285,
+        "clientHeight": 0,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 265,
+        "w": 266,
+        "h": 28,
+        "bottom": 293,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": 3.5,
+      "lastRowVsPanelBottom": 183,
+      "clippedByPanel": true,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": true,
+      "doc": {
+        "scrollHeight": 190,
+        "innerHeight": 190,
+        "scrollWidth": 360,
+        "innerWidth": 360
+      }
+    },
+    {
+      "name": "w160h300",
+      "rowStyle": {
+        "bottom": "40px"
+      },
+      "viewport": {
+        "w": 160,
+        "h": 300
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 144,
+        "h": 212,
+        "bottom": 220,
+        "right": 152,
+        "overflow": "hidden",
+        "clientHeight": 210,
+        "scrollHeight": 210,
+        "scrollWidth": 142,
+        "clientWidth": 142
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 122,
+        "h": 22,
+        "bottom": 41,
+        "right": 141
+      },
+      "title": {
+        "x": 19,
+        "y": 104,
+        "w": 122,
+        "h": 22,
+        "bottom": 126,
+        "right": 141
+      },
+      "section": {
+        "x": 19,
+        "y": 104,
+        "w": 122,
+        "h": 105,
+        "bottom": 209,
+        "right": 141,
+        "maxHeight": "105px",
+        "overflow": "hidden",
+        "clientHeight": 105,
+        "scrollHeight": 105
+      },
+      "list": {
+        "x": 19,
+        "y": 126,
+        "w": 122,
+        "h": 83,
+        "bottom": 209,
+        "right": 141,
+        "clientHeight": 83,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 122,
+        "h": 57,
+        "bottom": 98,
+        "right": 141,
+        "clientHeight": 57,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 322,
+        "w": 122,
+        "h": 28,
+        "bottom": 350,
+        "right": 141
+      },
+      "sectionBottomVsPanelBottom": -11,
+      "lastRowVsPanelBottom": 130,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": false,
+      "doc": {
+        "scrollHeight": 300,
+        "innerHeight": 300,
+        "scrollWidth": 160,
+        "innerWidth": 160
+      }
+    },
+    {
+      "name": "w160h200",
+      "rowStyle": {
+        "bottom": "40px"
+      },
+      "viewport": {
+        "w": 160,
+        "h": 200
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 144,
+        "h": 112,
+        "bottom": 120,
+        "right": 152,
+        "overflow": "hidden",
+        "clientHeight": 110,
+        "scrollHeight": 118,
+        "scrollWidth": 142,
+        "clientWidth": 142
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 122,
+        "h": 22,
+        "bottom": 41,
+        "right": 141
+      },
+      "title": {
+        "x": 19,
+        "y": 47,
+        "w": 122,
+        "h": 22,
+        "bottom": 69,
+        "right": 141
+      },
+      "section": {
+        "x": 19,
+        "y": 47,
+        "w": 122,
+        "h": 70,
+        "bottom": 117,
+        "right": 141,
+        "maxHeight": "70px",
+        "overflow": "hidden",
+        "clientHeight": 70,
+        "scrollHeight": 70
+      },
+      "list": {
+        "x": 19,
+        "y": 69,
+        "w": 122,
+        "h": 48,
+        "bottom": 117,
+        "right": 141,
+        "clientHeight": 48,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 122,
+        "h": 0,
+        "bottom": 41,
+        "right": 141,
+        "clientHeight": 0,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 265,
+        "w": 122,
+        "h": 28,
+        "bottom": 293,
+        "right": 141
+      },
+      "sectionBottomVsPanelBottom": -3,
+      "lastRowVsPanelBottom": 173,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": true,
+      "doc": {
+        "scrollHeight": 200,
+        "innerHeight": 200,
+        "scrollWidth": 160,
+        "innerWidth": 160
+      }
+    },
+    {
+      "name": "anchor-top-20",
+      "rowStyle": {
+        "top": "20px"
+      },
+      "viewport": {
+        "w": 1400,
+        "h": 900
+      },
+      "panel": {
+        "x": 8,
+        "y": 60,
+        "w": 288,
+        "h": 675,
+        "bottom": 735,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 673,
+        "scrollHeight": 673,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 71,
+        "w": 266,
+        "h": 22,
+        "bottom": 93,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 564,
+        "w": 266,
+        "h": 22,
+        "bottom": 586,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 564,
+        "w": 266,
+        "h": 160,
+        "bottom": 724,
+        "right": 285,
+        "maxHeight": "160px",
+        "overflow": "hidden",
+        "clientHeight": 160,
+        "scrollHeight": 160
+      },
+      "list": {
+        "x": 19,
+        "y": 586,
+        "w": 266,
+        "h": 138,
+        "bottom": 724,
+        "right": 285,
+        "clientHeight": 138,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 93,
+        "w": 266,
+        "h": 465,
+        "bottom": 558,
+        "right": 285,
+        "clientHeight": 465,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 782,
+        "w": 266,
+        "h": 28,
+        "bottom": 810,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": -11,
+      "lastRowVsPanelBottom": 75,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": false,
+      "doc": {
+        "scrollHeight": 900,
+        "innerHeight": 900,
+        "scrollWidth": 1400,
+        "innerWidth": 1400
+      }
+    },
+    {
+      "name": "anchor-top-180",
+      "rowStyle": {
+        "top": "180px"
+      },
+      "viewport": {
+        "w": 1400,
+        "h": 900
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 164,
+        "bottom": 172,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 162,
+        "scrollHeight": 208,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 22,
+        "bottom": 69,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 160,
+        "bottom": 207,
+        "right": 285,
+        "maxHeight": "160px",
+        "overflow": "hidden",
+        "clientHeight": 160,
+        "scrollHeight": 160
+      },
+      "list": {
+        "x": 19,
+        "y": 69,
+        "w": 266,
+        "h": 138,
+        "bottom": 207,
+        "right": 285,
+        "clientHeight": 138,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 0,
+        "bottom": 41,
+        "right": 285,
+        "clientHeight": 0,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 265,
+        "w": 266,
+        "h": 28,
+        "bottom": 293,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": 35,
+      "lastRowVsPanelBottom": 121,
+      "clippedByPanel": true,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": true,
+      "doc": {
+        "scrollHeight": 900,
+        "innerHeight": 900,
+        "scrollWidth": 1400,
+        "innerWidth": 1400
+      }
+    },
+    {
+      "name": "anchor-top-200",
+      "rowStyle": {
+        "top": "200px"
+      },
+      "viewport": {
+        "w": 1400,
+        "h": 900
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 184,
+        "bottom": 192,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 182,
+        "scrollHeight": 208,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 22,
+        "bottom": 69,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 160,
+        "bottom": 207,
+        "right": 285,
+        "maxHeight": "160px",
+        "overflow": "hidden",
+        "clientHeight": 160,
+        "scrollHeight": 160
+      },
+      "list": {
+        "x": 19,
+        "y": 69,
+        "w": 266,
+        "h": 138,
+        "bottom": 207,
+        "right": 285,
+        "clientHeight": 138,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 0,
+        "bottom": 41,
+        "right": 285,
+        "clientHeight": 0,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 265,
+        "w": 266,
+        "h": 28,
+        "bottom": 293,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": 15,
+      "lastRowVsPanelBottom": 101,
+      "clippedByPanel": true,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": true,
+      "doc": {
+        "scrollHeight": 900,
+        "innerHeight": 900,
+        "scrollWidth": 1400,
+        "innerWidth": 1400
+      }
+    },
+    {
+      "name": "anchor-top-220",
+      "rowStyle": {
+        "top": "220px"
+      },
+      "viewport": {
+        "w": 1400,
+        "h": 900
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 204,
+        "bottom": 212,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 202,
+        "scrollHeight": 208,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 22,
+        "bottom": 69,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 47,
+        "w": 266,
+        "h": 160,
+        "bottom": 207,
+        "right": 285,
+        "maxHeight": "160px",
+        "overflow": "hidden",
+        "clientHeight": 160,
+        "scrollHeight": 160
+      },
+      "list": {
+        "x": 19,
+        "y": 69,
+        "w": 266,
+        "h": 138,
+        "bottom": 207,
+        "right": 285,
+        "clientHeight": 138,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 0,
+        "bottom": 41,
+        "right": 285,
+        "clientHeight": 0,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 265,
+        "w": 266,
+        "h": 28,
+        "bottom": 293,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": -5,
+      "lastRowVsPanelBottom": 81,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": true,
+      "doc": {
+        "scrollHeight": 900,
+        "innerHeight": 900,
+        "scrollWidth": 1400,
+        "innerWidth": 1400
+      }
+    },
+    {
+      "name": "anchor-top-230",
+      "rowStyle": {
+        "top": "230px"
+      },
+      "viewport": {
+        "w": 1400,
+        "h": 900
+      },
+      "panel": {
+        "x": 8,
+        "y": 8,
+        "w": 288,
+        "h": 214,
+        "bottom": 222,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 212,
+        "scrollHeight": 212,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 19,
+        "w": 266,
+        "h": 22,
+        "bottom": 41,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 51,
+        "w": 266,
+        "h": 22,
+        "bottom": 73,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 51,
+        "w": 266,
+        "h": 160,
+        "bottom": 211,
+        "right": 285,
+        "maxHeight": "160px",
+        "overflow": "hidden",
+        "clientHeight": 160,
+        "scrollHeight": 160
+      },
+      "list": {
+        "x": 19,
+        "y": 73,
+        "w": 266,
+        "h": 138,
+        "bottom": 211,
+        "right": 285,
+        "clientHeight": 138,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 41,
+        "w": 266,
+        "h": 4,
+        "bottom": 45,
+        "right": 285,
+        "clientHeight": 4,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 269,
+        "w": 266,
+        "h": 28,
+        "bottom": 297,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": -11,
+      "lastRowVsPanelBottom": 75,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": false,
+      "doc": {
+        "scrollHeight": 900,
+        "innerHeight": 900,
+        "scrollWidth": 1400,
+        "innerWidth": 1400
+      }
+    },
+    {
+      "name": "top-w320h200",
+      "rowStyle": {
+        "top": "10px"
+      },
+      "viewport": {
+        "w": 320,
+        "h": 200
+      },
+      "panel": {
+        "x": 8,
+        "y": 50,
+        "w": 288,
+        "h": 142,
+        "bottom": 192,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 140,
+        "scrollHeight": 140,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 61,
+        "w": 266,
+        "h": 22,
+        "bottom": 83,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 111,
+        "w": 266,
+        "h": 22,
+        "bottom": 133,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 111,
+        "w": 266,
+        "h": 70,
+        "bottom": 181,
+        "right": 285,
+        "maxHeight": "70px",
+        "overflow": "hidden",
+        "clientHeight": 70,
+        "scrollHeight": 70
+      },
+      "list": {
+        "x": 19,
+        "y": 133,
+        "w": 266,
+        "h": 48,
+        "bottom": 181,
+        "right": 285,
+        "clientHeight": 48,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 83,
+        "w": 266,
+        "h": 22,
+        "bottom": 105,
+        "right": 285,
+        "clientHeight": 22,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 329,
+        "w": 266,
+        "h": 28,
+        "bottom": 357,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": -11,
+      "lastRowVsPanelBottom": 165,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": false,
+      "doc": {
+        "scrollHeight": 200,
+        "innerHeight": 200,
+        "scrollWidth": 320,
+        "innerWidth": 320
+      }
+    },
+    {
+      "name": "top-w320h160",
+      "rowStyle": {
+        "top": "10px"
+      },
+      "viewport": {
+        "w": 320,
+        "h": 160
+      },
+      "panel": {
+        "x": 8,
+        "y": 50,
+        "w": 288,
+        "h": 102,
+        "bottom": 152,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 100,
+        "scrollHeight": 104,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 61,
+        "w": 266,
+        "h": 22,
+        "bottom": 83,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 89,
+        "w": 266,
+        "h": 22,
+        "bottom": 111,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 89,
+        "w": 266,
+        "h": 56,
+        "bottom": 145,
+        "right": 285,
+        "maxHeight": "56px",
+        "overflow": "hidden",
+        "clientHeight": 56,
+        "scrollHeight": 56
+      },
+      "list": {
+        "x": 19,
+        "y": 111,
+        "w": 266,
+        "h": 34,
+        "bottom": 145,
+        "right": 285,
+        "clientHeight": 34,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 83,
+        "w": 266,
+        "h": 0,
+        "bottom": 83,
+        "right": 285,
+        "clientHeight": 0,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 307,
+        "w": 266,
+        "h": 28,
+        "bottom": 335,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": -7,
+      "lastRowVsPanelBottom": 183,
+      "clippedByPanel": false,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": true,
+      "doc": {
+        "scrollHeight": 160,
+        "innerHeight": 160,
+        "scrollWidth": 320,
+        "innerWidth": 320
+      }
+    },
+    {
+      "name": "top-w320h140",
+      "rowStyle": {
+        "top": "10px"
+      },
+      "viewport": {
+        "w": 320,
+        "h": 140
+      },
+      "panel": {
+        "x": 8,
+        "y": 50,
+        "w": 288,
+        "h": 82,
+        "bottom": 132,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 80,
+        "scrollHeight": 97,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 61,
+        "w": 266,
+        "h": 22,
+        "bottom": 83,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 89,
+        "w": 266,
+        "h": 22,
+        "bottom": 111,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 89,
+        "w": 266,
+        "h": 49,
+        "bottom": 138,
+        "right": 285,
+        "maxHeight": "49px",
+        "overflow": "hidden",
+        "clientHeight": 49,
+        "scrollHeight": 49
+      },
+      "list": {
+        "x": 19,
+        "y": 111,
+        "w": 266,
+        "h": 27,
+        "bottom": 138,
+        "right": 285,
+        "clientHeight": 27,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 83,
+        "w": 266,
+        "h": 0,
+        "bottom": 83,
+        "right": 285,
+        "clientHeight": 0,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 307,
+        "w": 266,
+        "h": 28,
+        "bottom": 335,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": 6,
+      "lastRowVsPanelBottom": 203,
+      "clippedByPanel": true,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": true,
+      "doc": {
+        "scrollHeight": 140,
+        "innerHeight": 140,
+        "scrollWidth": 320,
+        "innerWidth": 320
+      }
+    },
+    {
+      "name": "top-w320h130",
+      "rowStyle": {
+        "top": "10px"
+      },
+      "viewport": {
+        "w": 320,
+        "h": 130
+      },
+      "panel": {
+        "x": 8,
+        "y": 50,
+        "w": 288,
+        "h": 72,
+        "bottom": 122,
+        "right": 296,
+        "overflow": "hidden",
+        "clientHeight": 70,
+        "scrollHeight": 94,
+        "scrollWidth": 286,
+        "clientWidth": 286
+      },
+      "header": {
+        "x": 19,
+        "y": 61,
+        "w": 266,
+        "h": 22,
+        "bottom": 83,
+        "right": 285
+      },
+      "title": {
+        "x": 19,
+        "y": 89,
+        "w": 266,
+        "h": 22,
+        "bottom": 111,
+        "right": 285
+      },
+      "section": {
+        "x": 19,
+        "y": 89,
+        "w": 266,
+        "h": 45.5,
+        "bottom": 134.5,
+        "right": 285,
+        "maxHeight": "45.5px",
+        "overflow": "hidden",
+        "clientHeight": 46,
+        "scrollHeight": 46
+      },
+      "list": {
+        "x": 19,
+        "y": 111,
+        "w": 266,
+        "h": 23.5,
+        "bottom": 134.5,
+        "right": 285,
+        "clientHeight": 24,
+        "scrollHeight": 224
+      },
+      "scroll": {
+        "x": 19,
+        "y": 83,
+        "w": 266,
+        "h": 0,
+        "bottom": 83,
+        "right": 285,
+        "clientHeight": 0,
+        "scrollHeight": 12160
+      },
+      "rowCount": 8,
+      "lastRow": {
+        "x": 19,
+        "y": 307,
+        "w": 266,
+        "h": 28,
+        "bottom": 335,
+        "right": 285
+      },
+      "sectionBottomVsPanelBottom": 12.5,
+      "lastRowVsPanelBottom": 213,
+      "clippedByPanel": true,
+      "lastRowClipped": true,
+      "sectionOverlapsPadding": true,
+      "doc": {
+        "scrollHeight": 130,
+        "innerHeight": 130,
+        "scrollWidth": 320,
+        "innerWidth": 320
+      }
+    }
+  ]
+}

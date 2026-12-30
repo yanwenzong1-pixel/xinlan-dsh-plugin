@@ -136,6 +136,13 @@ test('W6 弹窗只读且低开销：新组件不发请求/不轮询/不写会话
   assert.match(surfaceBody, /Math\.max\(/, 'left/top must be clamped')
   assert.match(surfaceBody, /maxHeight:/, 'popover must bound its height')
   assert.match(surfaceBody, /overflowY:\s*'auto'/, 'overflowing rows must scroll inside the popover')
+  // v0.4.0 布局结构：panel 自身不滚（flex column + overflow hidden），标题栏固定，列表区 min-height:0 内部滚动。
+  assert.match(surfaceBody, /display:\s*'flex'/, 'panel must be a flex column (fixed heading + scroll areas)')
+  assert.match(surfaceBody, /flexDirection:\s*'column'/, 'panel must lay out heading / list / upcoming vertically')
+  assert.match(surfaceBody, /overflow:\s*'hidden'/, 'panel itself must not scroll; only its inner lists scroll')
+  assert.match(surfaceBody, /flex:\s*'1 1 auto'/, 'running list area must be the flexible scroll child')
+  assert.match(surfaceBody, /minHeight:\s*0/, 'flex children need min-height:0 to be able to scroll')
+  assert.match(surfaceBody, /'data-dsh-queue-scroll':/, 'running list must expose a stable scroll-area hook')
 })
 
 test('W7 视觉契约：极简小尺寸、单行不折行、主题 token、层级高于侧栏', () => {
@@ -150,6 +157,10 @@ test('W7 视觉契约：极简小尺寸、单行不折行、主题 token、层�
   assert.match(surfaceBody, /textOverflow:\s*'ellipsis'/, 'long names must ellipsize instead of wrapping')
   assert.match(surfaceBody, /borderRadius:\s*1[0-2]/, 'rounded shadcn-style surface')
   assert.match(surfaceBody, /border:\s*`1px solid|border:\s*'1px solid/, 'hairline border')
+  // v0.4.0：窄屏宽度 min(288, max(0, vw-16))，不再用 Math.max(160, vw-16)（<176px 会溢出）；去掉 320 高度上限。
+  assert.match(surfaceBody, /Math\.max\(0, viewportWidth - QUEUE_OVERVIEW_MARGIN \* 2\)/, 'narrow viewport width must clamp to vw-16 without overflowing')
+  assert.ok(!/Math\.max\(160, viewportWidth/.test(rawSource), 'old Math.max(160, vw-16) width clamp must be gone')
+  assert.ok(!/QUEUE_OVERVIEW_MAX_HEIGHT\s*=/.test(rawSource), 'old 320px max-height cap must be gone')
 })
 
 test('W8 弹窗内容：分组 / 行 / 排队徽标 / 空态 / 加载态 / 错误态与无障碍角色', () => {
@@ -170,12 +181,21 @@ test('W8 弹窗内容：分组 / 行 / 排队徽标 / 空态 / 加载态 / 错�
   assert.match(surfaceBody, /group\.workspaceName|workspaceName/, 'group header must show the workspace name')
   assert.match(surfaceBody, /group\.sessions\.map\(/, 'rows must iterate running sessions of the group')
   assert.ok(!/onClick/.test(surfaceBody), 'popover content must be read-only (no clickable rows/actions)')
+  // v0.4.0：upcoming 区块位于运行中列表滚动区之后（弹窗最下方），由 Surface 挂载、只读。
+  assert.match(surfaceBody, /createElement\(UpcomingSchedules/, 'upcoming section must be rendered inside the popover surface')
+  assert.ok(surfaceBody.indexOf("'data-dsh-queue-scroll'") >= 0 &&
+    surfaceBody.indexOf("'data-dsh-queue-scroll'") < surfaceBody.indexOf('createElement(UpcomingSchedules'),
+    'upcoming section must sit below the running-list scroll area')
 })
 
 test('W9 构建产物：新交互真的进了浏览器加载的那份 client.js', () => {
   assert.ok(rawBundle.length > 0, `missing ${bundlePath} — run npm run build:client first`)
   for (const text of ['运行中会话', '正在读取会话状态…', '会话状态暂不可用', '暂无运行中的会话', '排队 ', 'data-dsh-queue-row', 'aria-haspopup', 'data-dsh-queue-overview']) {
     assert.ok(rawBundle.includes(text), `bundle missing ${JSON.stringify(text)} — rebuild client`)
+  }
+  // v0.4.0 新增产出：upcoming 文案/钩子 + 新布局令牌
+  for (const text of ['即将执行', '正在读取定时任务…', '定时任务暂不可用', '暂无 10 分钟内即将执行的任务', 'data-dsh-upcoming', 'data-dsh-upcoming-row', 'data-dsh-queue-scroll', 'min(160px, 35vh, max(50px, calc(100dvh - 186px)))']) {
+    assert.ok(rawBundle.includes(text), `bundle missing v0.4.0 text ${JSON.stringify(text)} — rebuild client`)
   }
   assert.match(rawBundle, /require\("react-dom"\)/, 'portal requires the platform react-dom (should stay external, not bundled)')
   assert.ok(!/require\("node:/.test(rawBundle), 'browser bundle must not require node builtins')

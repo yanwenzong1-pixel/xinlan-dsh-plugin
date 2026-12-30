@@ -101,23 +101,23 @@ window.__ModuleLoader__.load({
 		const QUEUE_OVERVIEW_QUEUED_LABEL = "排队";
 		/** 排队数为 0 时行尾徽标文案（v0.3.2 用户指令：不要显示「排队 0」）。 */
 		const QUEUE_OVERVIEW_RUNNING_LABEL = "运行中";
-		const isRecord = (value) => typeof value === "object" && value !== null;
-		const cleanText = (value) => typeof value === "string" ? value.trim() : "";
+		const isRecord$1 = (value) => typeof value === "object" && value !== null;
+		const cleanText$1 = (value) => typeof value === "string" ? value.trim() : "";
 		/** 路径末段（兼容 `/` 与 `\`，忽略末尾分隔符）；取不出返回空串。 */
 		function baseNameOf(path) {
-			const text = cleanText(path);
+			const text = cleanText$1(path);
 			if (text === "") return "";
 			const normalized = text.replace(/[\\/]+$/, "");
 			if (normalized === "") return "";
 			const parts = normalized.split(/[\\/]/);
-			return cleanText(parts[parts.length - 1]);
+			return cleanText$1(parts[parts.length - 1]);
 		}
 		/**
 		* 从 inbox 投影值读「排队任务数」：只数 `next-turn` 数组长度。
 		* 任何非法输入返回 0（绝不 NaN、绝不抛错）。
 		*/
 		function queuedCountOf(inbox) {
-			if (!isRecord(inbox)) return 0;
+			if (!isRecord$1(inbox)) return 0;
 			const nextTurn = inbox["next-turn"];
 			return Array.isArray(nextTurn) ? nextTurn.length : 0;
 		}
@@ -142,21 +142,21 @@ window.__ModuleLoader__.load({
 				runningCount: 0,
 				queuedCount: 0
 			});
-			if (!isRecord(sessionsSource) || !isRecord(workspacesSource)) return empty("error");
+			if (!isRecord$1(sessionsSource) || !isRecord$1(workspacesSource)) return empty("error");
 			if (workspacesSource.state === "error") return empty("error");
 			if (sessionsSource.phase === "pending" || workspacesSource.phase === "pending") return empty("loading");
-			const byId = isRecord(sessionsSource.byId) ? sessionsSource.byId : {};
-			const projections = isRecord(sessionsSource.projectionsBySession) ? sessionsSource.projectionsBySession : {};
+			const byId = isRecord$1(sessionsSource.byId) ? sessionsSource.byId : {};
+			const projections = isRecord$1(sessionsSource.projectionsBySession) ? sessionsSource.projectionsBySession : {};
 			const items = Array.isArray(workspacesSource.items) ? workspacesSource.items : [];
 			const seen = /* @__PURE__ */ new Set();
 			const groups = [];
 			let runningCount = 0;
 			let queuedCount = 0;
 			for (const item of items) {
-				if (!isRecord(item)) continue;
-				const workspaceId = cleanText(item.workspaceId);
+				if (!isRecord$1(item)) continue;
+				const workspaceId = cleanText$1(item.workspaceId);
 				if (workspaceId === "") continue;
-				const workspaceName = cleanText(item.title) || baseNameOf(item.path) || workspaceId;
+				const workspaceName = cleanText$1(item.title) || baseNameOf(item.path) || workspaceId;
 				const sessionIds = Array.isArray(item.sessionIds) ? item.sessionIds : [];
 				const rows = [];
 				for (const rawId of sessionIds) {
@@ -165,11 +165,11 @@ window.__ModuleLoader__.load({
 					if (sessionId === "" || seen.has(sessionId)) continue;
 					seen.add(sessionId);
 					const summary = byId[sessionId];
-					if (!isRecord(summary) || summary.running !== true) continue;
-					const name = cleanText(summary.displayTitle) || cleanText(summary.title) || sessionId;
+					if (!isRecord$1(summary) || summary.running !== true) continue;
+					const name = cleanText$1(summary.displayTitle) || cleanText$1(summary.title) || sessionId;
 					const cell = projections[sessionId];
-					const projectionInbox = isRecord(cell) && isRecord(cell.values) ? cell.values.inbox : void 0;
-					const summaryInbox = isRecord(summary.projectionValues) ? summary.projectionValues.inbox : void 0;
+					const projectionInbox = isRecord$1(cell) && isRecord$1(cell.values) ? cell.values.inbox : void 0;
+					const summaryInbox = isRecord$1(summary.projectionValues) ? summary.projectionValues.inbox : void 0;
 					const queued = queuedCountOf(projectionInbox !== void 0 ? projectionInbox : summaryInbox);
 					rows.push({
 						sessionId,
@@ -193,6 +193,91 @@ window.__ModuleLoader__.load({
 			};
 		}
 		//#endregion
+		//#region src/lib/upcoming-schedules.ts
+		/**
+		* 「即将执行」纯折叠（零依赖叶子，客户端弹窗与单测共用同一口径）。
+		*
+		* 输入是 Client Remote `remote.schedule.catalog()` 的只读返回值（跨会话的全部定时任务）：
+		* 每个条目含 `id`、`kind`、`title`、`scheduledAt`（下一次触发的绝对 UTC 时间，周期任务为下一次
+		* occurrence）、`status: 'active' | 'inactive'`、`sessionId`、`lastDelivery?`。
+		*
+		* 口径（用户 2026-12-30 已确认，与 SPEC 逐条对应）：
+		*   1. 全部定时任务类型（一次性 + 周期的下一次 scheduledAt）一视同仁，不按 `kind` 过滤；
+		*   2. 只纳入 `status === 'active'`、`dueAt > now`、`dueAt - now <= 600000`（10 分钟）；
+		*      已到期/禁用/取消/删除不显示；
+		*   3. 按 `dueAt` 升序 → `title` 升序 → `id` 升序（码点比较，确定性、与 locale 无关）；
+		*   4. 倒计时：向上取整到秒，`mm:ss`；非正/非法 → `00:00`；
+		*   5. 坏数据一律保守跳过（非对象/缺 id/空 id/非字符串 id/坏 scheduledAt），不抛错、不出现 NaN；
+		*      `title` 非字符串或 trim 后为空 → 回退 `id`；重复 `id` 只保留首个字段合法条目；
+		*   6. `scheduledAt` 直接 `Date.parse`（RFC3339 绝对时间），不推断时区。
+		*/
+		const UPCOMING_TITLE = "即将执行";
+		const UPCOMING_EMPTY_TEXT = "暂无 10 分钟内即将执行的任务";
+		const UPCOMING_LOADING_TEXT = "正在读取定时任务…";
+		const UPCOMING_ERROR_TEXT = "定时任务暂不可用";
+		const isRecord = (value) => typeof value === "object" && value !== null;
+		const cleanText = (value) => typeof value === "string" ? value.trim() : "";
+		/** 确定性字符串比较（UTF-16 码点），不随运行环境 locale 漂移。 */
+		const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+		/**
+		* 过滤 + 排序 + 去重。纯函数：不改输入、不发请求、不订阅。
+		* 任何非法输入（含 `now` 非有限数、`entries` 非数组）都返回空数组。
+		*/
+		function buildUpcomingSchedules(sources) {
+			if (!isRecord(sources)) return [];
+			const now = sources.now;
+			if (typeof now !== "number" || !Number.isFinite(now)) return [];
+			const entries = sources.entries;
+			if (!Array.isArray(entries)) return [];
+			const seen = /* @__PURE__ */ new Set();
+			const rows = [];
+			for (const raw of entries) {
+				if (!isRecord(raw)) continue;
+				const id = cleanText(raw.id);
+				if (id === "") continue;
+				const scheduledAt = raw.scheduledAt;
+				if (typeof scheduledAt !== "string") continue;
+				const dueAt = Date.parse(scheduledAt);
+				if (!Number.isFinite(dueAt)) continue;
+				if (seen.has(id)) continue;
+				seen.add(id);
+				if (raw.status !== "active") continue;
+				if (dueAt <= now) continue;
+				if (dueAt - now > 6e5) continue;
+				rows.push({
+					id,
+					title: cleanText(raw.title) || id,
+					dueAt
+				});
+			}
+			rows.sort((a, b) => a.dueAt - b.dueAt || compareText(a.title, b.title) || compareText(a.id, b.id));
+			return rows;
+		}
+		/**
+		* 把剩余毫秒格式化为 `mm:ss`：向上取整到秒（剩 0.4s 显示 `00:01`，到 dueAt 才归零），
+		* 非正 / 非法（NaN、Infinity、非数字）→ `00:00`。
+		*/
+		function formatCountdown(remainingMs) {
+			if (typeof remainingMs !== "number" || !Number.isFinite(remainingMs) || remainingMs <= 0) return "00:00";
+			const totalSeconds = Math.ceil(remainingMs / 1e3);
+			const minutes = Math.floor(totalSeconds / 60);
+			const seconds = totalSeconds % 60;
+			return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+		}
+		/**
+		* 解析 `remote.schedule.catalog()` 的返回值：仅 `{ ok: true, value: 数组 }` 视为成功；
+		* 其余（`ok:false`、`value` 非数组、非对象、undefined/null 等）一律 `{ ok: false }`。
+		*/
+		function parseScheduleCatalog(result) {
+			if (!isRecord(result)) return { ok: false };
+			if (result.ok !== true) return { ok: false };
+			if (!Array.isArray(result.value)) return { ok: false };
+			return {
+				ok: true,
+				entries: result.value
+			};
+		}
+		//#endregion
 		//#region src/client/index.ts
 		/**
 		* @dsh-external/dsh-dialogue-alert-message — client half.
@@ -213,6 +298,13 @@ window.__ModuleLoader__.load({
 		* v0.3.1 交互（用户指令 2026-12-23）：**只有点击 message（触发器）才打开/关闭**；点击其它任何位置
 		* 不关闭（弹窗常驻）；Esc 也不关闭；仅当状态栏切到窄轨（触发器消失）时自动关闭。
 		* 窄轨（wide=false）仍是「展开侧边栏」按钮，行为不变。
+		*
+		* v0.4.0（用户 2026-12-30）：弹窗高度改为 min(75vh, 100dvh-32px, 锚点可用空间) 的安全上限，
+		* 标题栏固定、运行中列表与最下方新增的只读 upcoming 区块各自内部滚动（panel 自身不滚）；
+		* 窄屏宽度改为 min(288, max(0, vw-16))。upcoming 数据只来自可选 Client Remote
+		* `ctx.get('remote.schedule')` 的 `.catalog()`（不写 inject、不新增路由/持久化/写操作），
+		* 变更通知走 `remote.$on('schedule/changed')` 与 `ctx.on('connection/reset')`（全部可降级）；
+		* 仅在弹窗打开时挂载/读取，单一 1s 时钟驱动全部行倒计时，关闭即释放 timer 与订阅。
 		*/
 		let connectionService;
 		const inject = ["slots", "connection"];
@@ -265,12 +357,79 @@ window.__ModuleLoader__.load({
 		}
 		function apply(ctx) {
 			connectionService = ctx.connection;
+			const scheduleSource = createScheduleSource(ctx);
 			ctx.slots.inject("sidebar.footer.action", () => ctx.slots.register({
 				name: "sidebar.footer.action",
 				id: "dsh-dialogue-alert-message",
 				order: 10
-			}, DialogueAlertBar));
+			}, (props) => (0, react.createElement)(DialogueAlertBar, {
+				...props,
+				scheduleSource
+			})));
 		}
+		/**
+		* 弹窗内共享样式令牌（v0.4.0，供「运行中会话」与 upcoming 区块复用，避免两处漂移）：
+		*  - SECTION_HEADING_STYLE：两个顶层标题同款（12px/600、secondary、同间距、flex:0 0 auto 固定）；
+		*  - ROW_CONTAINER_STYLE / ROW_NAME_STYLE：两类列表行共用（高 28、左右 8、圆角 8、gap 8、12px/18px）；
+		*  - ROW_COUNTDOWN_STYLE：upcoming 倒计时右列（右对齐、tabular-nums、不折行）；
+		*  - UPCOMING_STATE_STYLE：upcoming 加载/错误/空态占位（与一行任务同高 28px）。
+		* 只使用既有主题 token（--dsw-alias-*），不新增主题色/字体。
+		*/
+		const SECTION_HEADING_STYLE = {
+			flex: "0 0 auto",
+			display: "flex",
+			alignItems: "center",
+			justifyContent: "space-between",
+			gap: 8,
+			padding: "0 8px 4px",
+			color: "var(--dsw-alias-label-secondary, #9AA3B2)",
+			fontSize: 12,
+			lineHeight: "18px",
+			fontWeight: 600,
+			whiteSpace: "nowrap"
+		};
+		const ROW_CONTAINER_STYLE = {
+			display: "flex",
+			alignItems: "center",
+			justifyContent: "space-between",
+			gap: 8,
+			height: 28,
+			padding: "0 8px",
+			borderRadius: 8,
+			minWidth: 0
+		};
+		const ROW_NAME_STYLE = {
+			flex: "1 1 auto",
+			minWidth: 0,
+			color: "var(--dsw-alias-label-primary, #E6E9EF)",
+			fontSize: 12,
+			lineHeight: "18px",
+			whiteSpace: "nowrap",
+			overflow: "hidden",
+			textOverflow: "ellipsis"
+		};
+		const ROW_COUNTDOWN_STYLE = {
+			flex: "0 0 auto",
+			textAlign: "right",
+			fontVariantNumeric: "tabular-nums",
+			whiteSpace: "nowrap",
+			color: "var(--dsw-alias-label-secondary, #9AA3B2)",
+			fontSize: 12,
+			lineHeight: "18px"
+		};
+		const UPCOMING_STATE_STYLE = {
+			display: "flex",
+			alignItems: "center",
+			height: 28,
+			padding: "0 8px",
+			minWidth: 0,
+			color: "var(--dsw-alias-label-secondary, #9AA3B2)",
+			fontSize: 12,
+			lineHeight: "18px",
+			whiteSpace: "nowrap",
+			overflow: "hidden",
+			textOverflow: "ellipsis"
+		};
 		function RunningIcon(size = 18) {
 			return (0, react.createElement)("svg", {
 				width: size,
@@ -286,19 +445,26 @@ window.__ModuleLoader__.load({
 		}
 		/** 队列概览小弹窗的稳定 DOM id（触发器 aria-controls 指向它）。 */
 		const QUEUE_OVERVIEW_ID = "dsh-queue-overview";
-		/** 小弹窗固定宽度（小尺寸；视口更窄时按 16px 边距夹取）。 */
+		/** 小弹窗固定宽度（小尺寸；视口更窄时按 16px 边距夹取，且不再有 160 下限导致溢出）。 */
 		const QUEUE_OVERVIEW_WIDTH = 288;
-		const QUEUE_OVERVIEW_MAX_HEIGHT = 320;
-		const QUEUE_OVERVIEW_MIN_HEIGHT = 96;
+		/** 弹窗高度安全上限：75vh（与 100dvh-32px、锚点可用空间三者取小；不再有 320 上限 / 96 下限）。 */
+		const QUEUE_OVERVIEW_MAX_HEIGHT_RATIO = .75;
+		/** 上下安全留白合计：100dvh - 32px。 */
+		const QUEUE_OVERVIEW_VIEWPORT_GUTTER = 32;
 		const QUEUE_OVERVIEW_GAP = 8;
 		const QUEUE_OVERVIEW_MARGIN = 8;
-		const QUEUE_OVERVIEW_MIN_ABOVE = 160;
+		/**
+		* 翻向阈值（v0.4.0 修复轮 F3）：锚点上方可用空间小于该值时，若下方更宽裕就改为向下展开。
+		* 必须 ≥ 弹窗最小内容高度（标题 22 + upcoming 上限 160 + 区块上边距 6 + 运行中一行 28 + 上下 padding 20
+		* + 边框 2 ≈ 238；取 240），否则 160–239px 区间会「向上展开却装不下」而被 panel 的 overflow:hidden 裁切。
+		*/
+		const QUEUE_OVERVIEW_MIN_ABOVE = 240;
 		/**
 		* 弹窗壳体（portal 到 body，避免被侧栏/底部行裁剪）：定位与 resize/scroll 重算。
 		* v0.3.1 起不注册任何 document 级「点击外部/Esc 关闭」监听：弹窗常驻，只有触发器点击能开关它。
 		* 自身只读 `overview` 与 refs；不订阅快照、不发请求。
 		*/
-		function QueueOverviewSurface({ overview, anchorRef }) {
+		function QueueOverviewSurface({ overview, anchorRef, scheduleSource }) {
 			const [position, setPosition] = (0, react.useState)(null);
 			(0, react.useLayoutEffect)(() => {
 				const update = () => {
@@ -307,12 +473,13 @@ window.__ModuleLoader__.load({
 					const rect = anchor.getBoundingClientRect();
 					const viewportWidth = window.innerWidth;
 					const viewportHeight = window.innerHeight;
-					const width = Math.min(QUEUE_OVERVIEW_WIDTH, Math.max(160, viewportWidth - QUEUE_OVERVIEW_MARGIN * 2));
+					const width = Math.min(QUEUE_OVERVIEW_WIDTH, Math.max(0, viewportWidth - QUEUE_OVERVIEW_MARGIN * 2));
 					const left = Math.max(QUEUE_OVERVIEW_MARGIN, Math.min(rect.left, viewportWidth - width - QUEUE_OVERVIEW_MARGIN));
 					const spaceAbove = rect.top - QUEUE_OVERVIEW_GAP - QUEUE_OVERVIEW_MARGIN;
 					const spaceBelow = viewportHeight - rect.bottom - QUEUE_OVERVIEW_GAP - QUEUE_OVERVIEW_MARGIN;
 					const openBelow = spaceAbove < QUEUE_OVERVIEW_MIN_ABOVE && spaceBelow > spaceAbove;
-					const maxHeight = Math.min(QUEUE_OVERVIEW_MAX_HEIGHT, Math.max(QUEUE_OVERVIEW_MIN_HEIGHT, openBelow ? spaceBelow : spaceAbove));
+					const anchorSpace = openBelow ? spaceBelow : spaceAbove;
+					const maxHeight = Math.max(0, Math.min(viewportHeight * QUEUE_OVERVIEW_MAX_HEIGHT_RATIO, viewportHeight - QUEUE_OVERVIEW_VIEWPORT_GUTTER, anchorSpace));
 					if (openBelow) setPosition({
 						left,
 						width,
@@ -346,7 +513,15 @@ window.__ModuleLoader__.load({
 				role: "status",
 				style: stateStyle
 			}, text);
-			const body = overview.state === "loading" ? stateNode("loading", QUEUE_OVERVIEW_LOADING_TEXT) : overview.state === "error" ? stateNode("error", QUEUE_OVERVIEW_ERROR_TEXT) : overview.groups.length === 0 ? stateNode("empty", QUEUE_OVERVIEW_EMPTY_TEXT) : (0, react.createElement)("div", { "data-dsh-queue-list": "1" }, overview.groups.map((group) => (0, react.createElement)("section", {
+			const runningArea = (0, react.createElement)("div", {
+				"data-dsh-queue-scroll": "1",
+				style: {
+					flex: "1 1 auto",
+					minHeight: 0,
+					overflowY: "auto",
+					minWidth: 0
+				}
+			}, overview.state === "loading" ? stateNode("loading", QUEUE_OVERVIEW_LOADING_TEXT) : overview.state === "error" ? stateNode("error", QUEUE_OVERVIEW_ERROR_TEXT) : overview.groups.length === 0 ? stateNode("empty", QUEUE_OVERVIEW_EMPTY_TEXT) : (0, react.createElement)("div", { "data-dsh-queue-list": "1" }, overview.groups.map((group) => (0, react.createElement)("section", {
 				key: group.workspaceId,
 				"data-dsh-queue-group": group.workspaceId,
 				style: {
@@ -367,26 +542,8 @@ window.__ModuleLoader__.load({
 				"data-dsh-queue-row": session.sessionId,
 				"data-dsh-queue-count": session.queued,
 				"aria-label": session.queued > 0 ? `${session.name}，排队 ${session.queued} 个任务` : `${session.name}，${QUEUE_OVERVIEW_RUNNING_LABEL}`,
-				style: {
-					display: "flex",
-					alignItems: "center",
-					justifyContent: "space-between",
-					gap: 8,
-					height: 28,
-					padding: "0 8px",
-					borderRadius: 8,
-					minWidth: 0
-				}
-			}, (0, react.createElement)("span", { style: {
-				flex: "1 1 auto",
-				minWidth: 0,
-				color: "var(--dsw-alias-label-primary, #E6E9EF)",
-				fontSize: 12,
-				lineHeight: "18px",
-				whiteSpace: "nowrap",
-				overflow: "hidden",
-				textOverflow: "ellipsis"
-			} }, session.name), (0, react.createElement)("span", { style: {
+				style: ROW_CONTAINER_STYLE
+			}, (0, react.createElement)("span", { style: ROW_NAME_STYLE }, session.name), (0, react.createElement)("span", { style: {
 				flex: "0 0 auto",
 				padding: "1px 8px",
 				borderRadius: 999,
@@ -397,7 +554,9 @@ window.__ModuleLoader__.load({
 				lineHeight: "16px",
 				fontVariantNumeric: "tabular-nums",
 				whiteSpace: "nowrap"
-			} }, queuedTextOf(session.queued)))))));
+			} }, queuedTextOf(session.queued))))))));
+			const fallbackViewportHeight = typeof window === "undefined" ? 480 : window.innerHeight;
+			const fallbackMaxHeight = Math.min(fallbackViewportHeight * QUEUE_OVERVIEW_MAX_HEIGHT_RATIO, fallbackViewportHeight - QUEUE_OVERVIEW_VIEWPORT_GUTTER);
 			return (0, react_dom.createPortal)((0, react.createElement)("div", {
 				id: QUEUE_OVERVIEW_ID,
 				role: "dialog",
@@ -410,8 +569,10 @@ window.__ModuleLoader__.load({
 					width: position === null ? QUEUE_OVERVIEW_WIDTH : position.width,
 					...position?.top !== void 0 ? { top: position.top } : {},
 					...position?.bottom !== void 0 ? { bottom: position.bottom } : {},
-					maxHeight: position === null ? QUEUE_OVERVIEW_MAX_HEIGHT : position.maxHeight,
-					overflowY: "auto",
+					maxHeight: position === null ? fallbackMaxHeight : position.maxHeight,
+					display: "flex",
+					flexDirection: "column",
+					overflow: "hidden",
 					boxSizing: "border-box",
 					padding: 10,
 					borderRadius: 12,
@@ -423,18 +584,7 @@ window.__ModuleLoader__.load({
 					fontSize: 12,
 					lineHeight: "18px"
 				}
-			}, (0, react.createElement)("div", { style: {
-				display: "flex",
-				alignItems: "center",
-				justifyContent: "space-between",
-				gap: 8,
-				padding: "0 8px 4px",
-				color: "var(--dsw-alias-label-secondary, #9AA3B2)",
-				fontSize: 12,
-				lineHeight: "18px",
-				fontWeight: 600,
-				whiteSpace: "nowrap"
-			} }, (0, react.createElement)("span", null, QUEUE_OVERVIEW_TITLE)), (0, react.createElement)("span", {
+			}, (0, react.createElement)("div", { style: SECTION_HEADING_STYLE }, (0, react.createElement)("span", null, QUEUE_OVERVIEW_TITLE)), (0, react.createElement)("span", {
 				"aria-live": "polite",
 				style: {
 					position: "absolute",
@@ -447,11 +597,11 @@ window.__ModuleLoader__.load({
 					whiteSpace: "nowrap",
 					border: 0
 				}
-			}, `${QUEUE_OVERVIEW_TITLE}：${overview.runningCount} 个会话，${overview.queuedCount} 个排队任务`), body), document.body);
+			}, `${QUEUE_OVERVIEW_TITLE}：${overview.runningCount} 个会话，${overview.queuedCount} 个排队任务`), runningArea, (0, react.createElement)(UpcomingSchedules, { source: scheduleSource })), document.body);
 		}
 		/** 订阅版：仅在弹窗打开时挂载，从 DSH 全局标准 props 的 hooks 读两个既有快照。 */
 		function QueueOverviewLive(props) {
-			const { anchorRef } = props;
+			const { anchorRef, scheduleSource } = props;
 			const useSessions = props.useSessions;
 			const useWorkspaces = props.useWorkspaces;
 			const sessions = useSessions((state) => state);
@@ -461,19 +611,21 @@ window.__ModuleLoader__.load({
 					sessions,
 					workspaces
 				}), [sessions, workspaces]),
-				anchorRef
+				anchorRef,
+				scheduleSource
 			});
 		}
 		/** 守卫：非 DSH 测试壳缺少 hooks 时落 error 态（不崩），不改变 DSH 正常路径。 */
 		function QueueOverviewPopover(props) {
-			const { anchorRef, useSessions, useWorkspaces } = props;
+			const { anchorRef, useSessions, useWorkspaces, scheduleSource } = props;
 			if (!(typeof useSessions === "function" && typeof useWorkspaces === "function")) return (0, react.createElement)(QueueOverviewSurface, {
 				overview: buildQueueOverview({}),
-				anchorRef
+				anchorRef,
+				scheduleSource
 			});
 			return (0, react.createElement)(QueueOverviewLive, props);
 		}
-		function DialogueAlertBar({ wide, toggleSidebar, useSessions, useWorkspaces }) {
+		function DialogueAlertBar({ wide, toggleSidebar, useSessions, useWorkspaces, scheduleSource }) {
 			const [counts, setCounts] = (0, react.useState)({
 				running: 0,
 				error: 0,
@@ -644,7 +796,8 @@ window.__ModuleLoader__.load({
 			const overviewLayer = overviewOpen ? (0, react.createElement)(QueueOverviewPopover, {
 				anchorRef: rootRef,
 				useSessions,
-				useWorkspaces
+				useWorkspaces,
+				scheduleSource
 			}) : null;
 			if (!wide) return (0, react.createElement)("button", {
 				type: "button",
@@ -739,6 +892,157 @@ window.__ModuleLoader__.load({
 					textOverflow: "ellipsis"
 				}
 			}, text, measureNode), overviewLayer);
+		}
+		/**
+		* 惰性构造只读 schedule 来源：
+		*  - 读取：`ctx.get('remote.schedule')` 可选读取（不写 inject）→ `.catalog()` 只读 → 纯函数叶子解析；
+		*    服务缺失/无 catalog → absent；抛错/`ok:false`/value 非数组 → error；
+		*  - 订阅：`ctx.get('remote')?.$on('schedule/changed', cb)` 与 `ctx.on('connection/reset', cb)`，全部 try/catch。
+		* 这里不调用 schedule 的 delete/update/create，也不新增 HTTP/推送/持久化。
+		*/
+		function createScheduleSource(ctx) {
+			const read = async () => {
+				let service;
+				try {
+					service = typeof ctx.get === "function" ? ctx.get("remote.schedule") : void 0;
+				} catch {
+					return { status: "absent" };
+				}
+				if (!service || typeof service.catalog !== "function") return { status: "absent" };
+				try {
+					const parsed = parseScheduleCatalog(await service.catalog());
+					if (!parsed.ok) return { status: "error" };
+					return {
+						status: "ok",
+						entries: parsed.entries
+					};
+				} catch {
+					return { status: "error" };
+				}
+			};
+			const subscribe = (onChange) => {
+				const disposers = [];
+				try {
+					const remote = typeof ctx.get === "function" ? ctx.get("remote") : void 0;
+					if (remote && typeof remote.$on === "function") {
+						const off = remote.$on("schedule/changed", onChange);
+						if (typeof off === "function") disposers.push(off);
+					}
+				} catch {}
+				try {
+					if (typeof ctx.on === "function") {
+						const off = ctx.on("connection/reset", onChange);
+						if (typeof off === "function") disposers.push(off);
+					}
+				} catch {}
+				return () => {
+					for (const dispose of disposers) try {
+						dispose();
+					} catch {}
+				};
+			};
+			return {
+				read,
+				subscribe
+			};
+		}
+		/**
+		* 弹窗最下方的只读 upcoming 区块（「运行中会话」列表之后）。
+		* 仅在弹窗打开时挂载 ⇒ 关闭即卸载：释放唯一 1s 时钟与两个订阅、不再读取。
+		* 首次读取前显示 loading；刷新保留旧快照（不闪 loading）；absent → 空态；error → 区块内错误态；
+		* 全部行共享同一 `now`（单一 1s 时钟），到期行由纯函数按最新 now 过滤；客户端不执行任何动作。
+		*/
+		function UpcomingSchedules({ source }) {
+			const [loadState, setLoadState] = (0, react.useState)("loading");
+			const [entries, setEntries] = (0, react.useState)([]);
+			const [now, setNow] = (0, react.useState)(() => Date.now());
+			(0, react.useEffect)(() => {
+				let disposed = false;
+				let requestSeq = 0;
+				const read = () => {
+					if (source === void 0) {
+						requestSeq += 1;
+						setLoadState("ready");
+						setEntries([]);
+						return;
+					}
+					const seq = ++requestSeq;
+					source.read().then((result) => {
+						if (disposed || seq !== requestSeq) return;
+						if (result.status === "absent") {
+							setLoadState("ready");
+							setEntries([]);
+							return;
+						}
+						if (result.status === "error") {
+							setLoadState("error");
+							return;
+						}
+						setLoadState("ready");
+						setEntries(result.entries);
+					}).catch(() => {
+						if (disposed || seq !== requestSeq) return;
+						setLoadState("error");
+					});
+				};
+				const unsubscribe = source === void 0 ? void 0 : source.subscribe(read);
+				read();
+				const timer = setInterval(() => {
+					setNow(Date.now());
+				}, 1e3);
+				return () => {
+					disposed = true;
+					if (timer !== void 0) clearInterval(timer);
+					if (unsubscribe !== void 0) try {
+						unsubscribe();
+					} catch {}
+				};
+			}, [source]);
+			const rows = (0, react.useMemo)(() => buildUpcomingSchedules({
+				entries,
+				now
+			}), [entries, now]);
+			const stateNode = (state, text) => (0, react.createElement)("div", {
+				"data-dsh-upcoming-state": state,
+				role: "status",
+				style: UPCOMING_STATE_STYLE
+			}, text);
+			const body = loadState === "loading" ? stateNode("loading", UPCOMING_LOADING_TEXT) : loadState === "error" ? stateNode("error", UPCOMING_ERROR_TEXT) : rows.length === 0 ? stateNode("empty", UPCOMING_EMPTY_TEXT) : (0, react.createElement)("div", {
+				"data-dsh-upcoming-list": "1",
+				style: {
+					flex: "1 1 auto",
+					minHeight: 0,
+					overflowY: "auto",
+					minWidth: 0
+				}
+			}, rows.map((row) => (0, react.createElement)("div", {
+				key: row.id,
+				"data-dsh-upcoming-row": row.id,
+				"data-dsh-upcoming-due": new Date(row.dueAt).toISOString(),
+				style: ROW_CONTAINER_STYLE
+			}, (0, react.createElement)("span", {
+				title: row.title,
+				style: ROW_NAME_STYLE
+			}, row.title), (0, react.createElement)("span", {
+				"data-dsh-upcoming-countdown": "1",
+				style: ROW_COUNTDOWN_STYLE
+			}, formatCountdown(row.dueAt - now)))));
+			return (0, react.createElement)("section", {
+				"data-dsh-upcoming": "section",
+				style: {
+					display: "flex",
+					flexDirection: "column",
+					flex: "0 0 auto",
+					minHeight: 0,
+					minWidth: 0,
+					maxHeight: "min(160px, 35vh, max(50px, calc(100dvh - 186px)))",
+					overflow: "hidden",
+					marginTop: 6
+				}
+			}, (0, react.createElement)("div", {
+				"data-dsh-upcoming-title": "1",
+				style: SECTION_HEADING_STYLE
+			}, (0, react.createElement)("span", null, UPCOMING_TITLE)), body);
 		}
 		//#endregion
 		exports.apply = apply;

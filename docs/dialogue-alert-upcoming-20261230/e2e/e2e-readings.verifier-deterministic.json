@@ -1,0 +1,305 @@
+{
+  "finishedAt": "2026-12-29T18:25:04.196Z",
+  "base": "http://127.0.0.1:3090/",
+  "live": false,
+  "passed": 37,
+  "total": 37,
+  "checks": [
+    {
+      "name": "H0 真产物按 DSH 契约注册 sidebar.footer.action",
+      "ok": true
+    },
+    {
+      "name": "H1 关闭态：触发器就绪、无弹窗；不订阅 sessions/workspaces（零 hook 调用）；不读定时任务、无订阅、无 1s 时钟",
+      "ok": true
+    },
+    {
+      "name": "H2 触发器：原「对话: N，余额: Y元」文案保留；hover 提示含点击引导；aria 语义正确",
+      "ok": true
+    },
+    {
+      "name": "H3 点击打开：弹窗 portal 到 body、固定在触发器上方且不出视口、宽 288、区层高于侧栏、aria-expanded=true、打开时 title 被移除",
+      "ok": true
+    },
+    {
+      "name": "H4 数据口径：按工作区分组并保持顺序；只列 running；排队数只数 next-turn（next-step 不计）；跨区重复只算第一次",
+      "ok": true
+    },
+    {
+      "name": "H5 单行不折行 + 省略：名称 white-space=nowrap、text-overflow=ellipsis；标题文案=「运行中会话」",
+      "ok": true
+    },
+    {
+      "name": "H6 打开后 Live 挂载才订阅（hooks 增加）；只读且无新请求（fetch 数不变）；定时任务首读 1 次、两个订阅、单一 1s 时钟",
+      "ok": true
+    },
+    {
+      "name": "H7 打开态空闲等待：无轮询/无定时重渲染（hook 调用、fetch、catalog 读取与 1s 时钟数均不增长）",
+      "ok": true
+    },
+    {
+      "name": "H19 跨会话/过滤/排序：合并全部会话与全部 kind，仅 active 且 0<due-now<=10min；已到期/禁用/取消/删除排除；dueAt→title→id 稳定",
+      "ok": true
+    },
+    {
+      "name": "H20 行与标题契约：两列（名称省略+title 全名、倒计时右对齐 tabular-nums nowrap）；标题与「运行中会话」同款；区块在列表下方/弹窗最下方；只读无按钮",
+      "ok": true
+    },
+    {
+      "name": "H21 刷新保留旧快照不闪 loading；error/invalid 仅区块内降级（运行中区块仍可用）；恢复后 connection/reset 重新读取",
+      "ok": true
+    },
+    {
+      "name": "H22 单一 1s 时钟：倒计时递减、到期行自动移除、长倒计时仍在；tick 不重读 catalog/不发请求；仍只 1 个 1s 定时器",
+      "ok": true
+    },
+    {
+      "name": "H8 再次点击触发器关闭：弹窗消失、aria-expanded=false、title 恢复；关闭后不再调用 hooks / 不读定时任务 / 0 订阅 / 0 个 1s 时钟（零订阅、零 timer、零请求）",
+      "ok": true
+    },
+    {
+      "name": "H23 首次加载态：打开时显示「正在读取定时任务…」+ 28px 占位、无行；读取完成后显示行（loading 仅首次，不闪）",
+      "ok": true
+    },
+    {
+      "name": "H9 点击弹窗与触发器之外不关闭（弹窗常驻，v0.3.1 用户指令）",
+      "ok": true
+    },
+    {
+      "name": "H10 Esc 不关闭弹窗（只有点击 message 才关闭）",
+      "ok": true
+    },
+    {
+      "name": "H11 弹窗内点击不关闭；只有再次点击触发器才关闭",
+      "ok": true
+    },
+    {
+      "name": "H24 无 schedule 来源：按空态处理（「暂无 10 分钟内即将执行的任务」、28px 占位、无行、无报错）",
+      "ok": true
+    },
+    {
+      "name": "H12 空态：无运行中会话 → data-dsh-queue-state=empty、文案「暂无运行中的会话」、无行",
+      "ok": true
+    },
+    {
+      "name": "H13 加载态：会话列表 phase=pending → loading 文案「正在读取会话状态…」",
+      "ok": true
+    },
+    {
+      "name": "H14 错误态：工作区快照 state=error → error 文案「会话状态暂不可用」、不展示旧行",
+      "ok": true
+    },
+    {
+      "name": "H15 队列数量动态变化：0→3→1 实时刷新（0 显示「运行中」、>0 显示「排队 N」）；运行态消失→空态；新运行会话出现→行出现（组内顺序稳定）",
+      "ok": true
+    },
+    {
+      "name": "H16 性能/布局（1400×900，400 运行中 + 20 即将执行）：打开 <1500ms；弹窗 ≈75vh 且在视口内；标题栏可见；运行中/即将执行各自内部滚动；panel 自身不滚；无全页滚动；无新增请求",
+      "ok": true
+    },
+    {
+      "name": "small-360 视口 360×480：弹窗在视口内且宽 ≤ vw-16、高按 min(75vh, vh-32, 锚点空间)；标题栏可见；两列表格不溢出；运行中/即将执行各自滚动；无横向溢出/全页滚动",
+      "ok": true
+    },
+    {
+      "name": "narrow-320 视口 320×400：弹窗在视口内且宽 ≤ vw-16、高按 min(75vh, vh-32, 锚点空间)；标题栏可见；两列表格不溢出；运行中/即将执行各自滚动；无横向溢出/全页滚动",
+      "ok": true
+    },
+    {
+      "name": "narrow-160 视口 160×400（触发器宽 100）：弹窗在视口内且宽 ≤ vw-16、高按 min(75vh, vh-32, 锚点空间)；标题栏可见；两列表格不溢出；运行中/即将执行各自滚动；无横向溢出/全页滚动",
+      "ok": true
+    },
+    {
+      "name": "tiny-320x240 极小视口 320×240：panel 在视口内且 scrollHeight≤clientHeight+1（不裁切）；标题栏可见；运行中区 clientHeight>0；upcoming 区块=min(160,35vh,max(50,100dvh-186)) 且列表内部滚动；无全页滚动/横向溢出",
+      "ok": true
+    },
+    {
+      "name": "tiny-320x200 极小视口 320×200：panel 在视口内且 scrollHeight≤clientHeight+1（不裁切）；标题栏可见；运行中区 clientHeight>0；upcoming 区块=min(160,35vh,max(50,100dvh-186)) 且列表内部滚动；无全页滚动/横向溢出",
+      "ok": true
+    },
+    {
+      "name": "tiny-320x190 极小视口 320×190：panel 在视口内且 scrollHeight≤clientHeight+1（不裁切）；标题栏可见；运行中区 clientHeight>0；upcoming 区块=min(160,35vh,max(50,100dvh-186)) 且列表内部滚动；无全页滚动/横向溢出",
+      "ok": true
+    },
+    {
+      "name": "tiny-360x200 极小视口 360×200：panel 在视口内且 scrollHeight≤clientHeight+1（不裁切）；标题栏可见；运行中区 clientHeight>0；upcoming 区块=min(160,35vh,max(50,100dvh-186)) 且列表内部滚动；无全页滚动/横向溢出",
+      "ok": true
+    },
+    {
+      "name": "tiny-360x190 极小视口 360×190：panel 在视口内且 scrollHeight≤clientHeight+1（不裁切）；标题栏可见；运行中区 clientHeight>0；upcoming 区块=min(160,35vh,max(50,100dvh-186)) 且列表内部滚动；无全页滚动/横向溢出",
+      "ok": true
+    },
+    {
+      "name": "tiny-160x200 极小视口 160×200：panel 在视口内且 scrollHeight≤clientHeight+1（不裁切）；标题栏可见；运行中区 clientHeight>0；upcoming 区块=min(160,35vh,max(50,100dvh-186)) 且列表内部滚动；无全页滚动/横向溢出",
+      "ok": true
+    },
+    {
+      "name": "anchor-top-180 触发器上移（锚点空间 above=165px / below=673px）：向下展开且弹窗不越视口、不裁切（panel.scrollHeight≤clientHeight+1）；运行中区可见、upcoming≈160 列表可滚、标题栏可见、无全页滚动",
+      "ok": true
+    },
+    {
+      "name": "anchor-top-200 触发器上移（锚点空间 above=185px / below=653px）：向下展开且弹窗不越视口、不裁切（panel.scrollHeight≤clientHeight+1）；运行中区可见、upcoming≈160 列表可滚、标题栏可见、无全页滚动",
+      "ok": true
+    },
+    {
+      "name": "anchor-top-260 触发器上移（锚点空间 above=245px / below=593px）：向上展开且弹窗不越视口、不裁切（panel.scrollHeight≤clientHeight+1）；运行中区可见、upcoming≈160 列表可滚、标题栏可见、无全页滚动",
+      "ok": true
+    },
+    {
+      "name": "H17 紧凑图标形态（宽侧栏但空间不足）：仍可点击打开弹窗；打开时 title 同样移除",
+      "ok": true
+    },
+    {
+      "name": "H18 全流程无页面未捕获异常（A 部分）",
+      "ok": true
+    }
+  ],
+  "big": {
+    "openMs": 49,
+    "panelH": 675,
+    "expectH": 675,
+    "runningScroll": [
+      465,
+      12160
+    ],
+    "upcomingList": [
+      138,
+      560
+    ],
+    "upcomingSectionH": 160,
+    "doc": {
+      "scrollWidth": 1400,
+      "scrollHeight": 900,
+      "innerWidth": 1400,
+      "innerHeight": 900,
+      "bodyScrollWidth": 1400,
+      "bodyScrollHeight": 0
+    }
+  },
+  "viewports": [
+    {
+      "name": "small-360",
+      "w": 360,
+      "h": 480,
+      "ok": true
+    },
+    {
+      "name": "narrow-320",
+      "w": 320,
+      "h": 400,
+      "ok": true
+    },
+    {
+      "name": "narrow-160",
+      "w": 160,
+      "h": 400,
+      "ok": true
+    }
+  ],
+  "tiny": [
+    {
+      "name": "tiny-320x240",
+      "w": 320,
+      "h": 240,
+      "ok": true,
+      "panelH": 153,
+      "panelOverflow": 0,
+      "runningClientH": 49,
+      "sectionH": 54,
+      "expectSection": 54,
+      "listClientH": 32
+    },
+    {
+      "name": "tiny-320x200",
+      "w": 320,
+      "h": 200,
+      "ok": true,
+      "panelH": 113,
+      "panelOverflow": 0,
+      "runningClientH": 13,
+      "sectionH": 50,
+      "expectSection": 50,
+      "listClientH": 28
+    },
+    {
+      "name": "tiny-320x190",
+      "w": 320,
+      "h": 190,
+      "ok": true,
+      "panelH": 103,
+      "panelOverflow": 0,
+      "runningClientH": 3,
+      "sectionH": 50,
+      "expectSection": 50,
+      "listClientH": 28
+    },
+    {
+      "name": "tiny-360x200",
+      "w": 360,
+      "h": 200,
+      "ok": true,
+      "panelH": 113,
+      "panelOverflow": 0,
+      "runningClientH": 13,
+      "sectionH": 50,
+      "expectSection": 50,
+      "listClientH": 28
+    },
+    {
+      "name": "tiny-360x190",
+      "w": 360,
+      "h": 190,
+      "ok": true,
+      "panelH": 103,
+      "panelOverflow": 0,
+      "runningClientH": 3,
+      "sectionH": 50,
+      "expectSection": 50,
+      "listClientH": 28
+    },
+    {
+      "name": "tiny-160x200",
+      "w": 160,
+      "h": 200,
+      "ok": true,
+      "panelH": 112,
+      "panelOverflow": 0,
+      "runningClientH": 12,
+      "sectionH": 50,
+      "expectSection": 50,
+      "listClientH": 28
+    }
+  ],
+  "anchors": [
+    {
+      "rowTop": 180,
+      "openBelow": true,
+      "panelH": 673,
+      "panelY": 219,
+      "panelBottom": 892,
+      "sectionH": 160,
+      "running": 463,
+      "ok": true
+    },
+    {
+      "rowTop": 200,
+      "openBelow": true,
+      "panelH": 653,
+      "panelY": 239,
+      "panelBottom": 892,
+      "sectionH": 160,
+      "running": 443,
+      "ok": true
+    },
+    {
+      "rowTop": 260,
+      "openBelow": false,
+      "panelH": 245,
+      "panelY": 8,
+      "panelBottom": 253,
+      "sectionH": 160,
+      "running": 35,
+      "ok": true
+    }
+  ]
+}

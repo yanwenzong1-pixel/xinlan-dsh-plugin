@@ -41,6 +41,10 @@ $links = [ordered]@{
   'node_modules\react'                                 = (Join-Path $hoist 'react')
   'node_modules\react-dom'                             = (Join-Path $hoist 'react-dom')
   'node_modules\@types\node'                           = (Join-Path $Checkout 'node_modules\@types\node')
+  # 修复轮 F5：本机 typecheck 需要本地 typescript + 客户端 JSX/React 类型（与 tsc 同一份 checkout 版本）
+  'node_modules\typescript'                            = (Join-Path $Checkout 'node_modules\typescript')
+  'node_modules\@types\react'                          = (Join-Path $Checkout 'node_modules\@types\react')
+  'node_modules\@types\react-dom'                      = (Join-Path $Checkout 'node_modules\@types\react-dom')
   'node_modules\@deepseek-ai\dsh-client-ui-slots'       = (Join-Path $hoist '@deepseek-ai\dsh-client-ui-slots')
   'node_modules\@deepseek-ai\dsh-client-ui-sidebar'     = (Join-Path $hoist '@deepseek-ai\dsh-client-ui-sidebar')
   'node_modules\tsdown'                                = (Join-Path $Checkout 'node_modules\tsdown')

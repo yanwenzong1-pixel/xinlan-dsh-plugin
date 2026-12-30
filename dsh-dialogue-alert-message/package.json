@@ -1,7 +1,7 @@
 {
   "name": "@dsh-external/dsh-dialogue-alert-message",
-  "version": "0.3.2",
-  "description": "Monitor DSH dialogue execution states, alert on forced interruptions (tool error / forced cancel / session eviction / host restart) with per-level sounds, and show DeepSeek account usage (count/balance) in the sidebar; v0.3.0 adds a read-only running-session queue overview popover opened by clicking the sidebar status line; v0.3.1 keeps it persistent: only the status line toggles it (outside clicks and Esc do not close it)",
+  "version": "0.4.0",
+  "description": "Monitor DSH dialogue execution states, alert on forced interruptions (tool error / forced cancel / session eviction / host restart) with per-level sounds, and show DeepSeek account usage (count/balance) in the sidebar; v0.3.0 adds a read-only running-session queue overview popover opened by clicking the sidebar status line; v0.3.1 keeps it persistent: only the status line toggles it (outside clicks and Esc do not close it); v0.4.0 gives the popover a safe 75vh height with fixed heading and independent inner scroll areas, and adds a read-only upcoming-schedules section (next 10 minutes across all sessions, from the optional remote.schedule catalog via ctx.get, single shared 1s clock, no new inject/RPC/push/storage)",
   "private": true,
   "type": "module",
   "main": "./lib/index.js",
@@ -32,7 +32,7 @@
   },
   "scripts": {
     "build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.client.json --noEmit",
     "build:client": "tsdown",
     "check:client-shape": "node --test test/client-shape.test.mjs",
     "postbuild:client": "npm run check:client-shape",
