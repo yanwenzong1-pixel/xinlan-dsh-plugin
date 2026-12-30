@@ -1,0 +1,37 @@
+{
+  "name": "@dsh-external/dsh-workspace-quick-icons",
+  "version": "1.0.0",
+  "description": "工作区快捷图标：把便签、实时持仓、T-one 与自动编程监控面板收进工作区标题行的紧凑图标组；预留 8 位容量，放不下或超过上限时收进“更多”菜单，不换行、不挤压搜索。",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  },
+  "license": "MIT"
+}
