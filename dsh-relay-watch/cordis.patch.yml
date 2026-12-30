@@ -28,3 +28,24 @@
         crashMaxHoldMs: 300000
         # crashRetryStuck：过了硬上限仍投不出去，按普通件计失败；累计这么多 tick 仍失败才进 failed/。
         crashRetryStuck: 50
+        # ── v0.8.0（2026-12-29 relay-slim）：注入瘦身 + 长会话自动换新 ──
+        # slim：relay 注入只给极简 Delta + 原件指针（回函不再把旧四段/旧矩阵/历史哈希滚回下游）。
+        #   回滚：设 false（完全恢复旧全文注入）+ 重启宿主。
+        slim: true
+        # slimDiscipline：注入前加固定短约束（系统提示末尾另有同源全文，这里是 relay 兜底）。
+        slimDiscipline: true
+        # sessionRotate：长会话达到硬阈值时自动换新干净会话（同 cwd/同 preset 新建空会话 → 原子改 session-map；
+        #   旧会话不杀、不 dispose，只停止投递；回滚：把 session-map 的 slots.<槽> 改回旧 id 并重启）。
+        #   回滚：设 false + 重启宿主，回到只在旧会话继续投递。
+        # 2026-12-29 09:02 用户指令：停止自动创建「（续）」会话；槽位换手统一走 🔁-HO-1-换手执行 标准流程。
+        # 回滚：改回 true 并触发 HMR/重启；阈值已上调（轮数 10000 / 上下文 800k），不再 8 轮换新。
+        sessionRotate: false
+        # 硬阈值：轮数 >=10000，或上下文 token >=800000，或累计注入字符 >=5000000，或同一 state/matrix 文件被引用回传 >=100 次。
+        rotateRounds: 10000
+        rotateContextTokens: 800000
+        rotateContextChars: 5000000
+        rotateStateRepeats: 100
+        # 只对 relay 连续会话（relay-slim-state 里记录过投递）生效；阈值到达后下一 tick 换新，换新中该槽位 defer。
+        rotateSlots: ['U', 'A', 'B', 'C', 'D', 'F', 'I', 'V']
+        rotateCooldownMs: 300000
+        rotateTitleSuffix: '（续）'

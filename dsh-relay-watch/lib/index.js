@@ -1,5 +1,6 @@
 /**
  * dsh-relay-watch —— 会话「派单 / 回函 / 崩溃简报」转发（宿主侧 bundle 插件，纯 ESM，无构建步骤）。
+ * 2026-12-29 00:45 reload marker：加载最终 slim/sessionRotate 代码，配合 cordis.patch.yml 临时 disarm。
  *
  * v0.3.0（2026-10-08）：**崩溃简报改投「DSH崩溃报告统一处理」会话 + 突发成批投递**。
  *   用户指令（2026-10-08，本会话）：① 崩溃报告的处理单独放到一个会话；② 「待办维护」会把崩溃报告
@@ -42,10 +43,26 @@
  *     不静默丢。team 分支不写 dispatch ledger、不改变 `session-map` 槽位。
  *   - lead 槽位默认取 session-map 的 `U`；worker 名必须 lower-kebab 且不可为 `lead`。
  *   - 回滚：cordis.patch.yml 设 `teamRoute: false` 或删该项后重启宿主。
+ *
+ * v0.8.0（2026-12-29，relay-slim / 长会话换新）：
+ *   - 注入瘦身：outbox→槽位、inbox→self(A)、team 直投/回退 U 的注入统一为极简 Delta：
+ *     `【结论】1句 + 【变更/冲突】<=5条（精确路径/数值/sha16）+ 【下一步】1句 + 【原件】路径/字节/sha16`；
+ *     用户五段式（一句话状态/主要任务/任务进度/必须做/可选做）不从内部件回灌；显式 user-facing 标记才保留五段。
+ *     回滚：`slim: false`（完全恢复旧全文注入）。
+ *   - 固定短约束：`slimDiscipline` 在注入前加一段短约束（系统提示末尾另有同源全文；这里是 relay 兜底）。
+ *   - 长会话换新：按 `rotateSlots` 记录每槽 relay 轮数/累计注入字符/状态文件引用次数，达到
+ *     `rotateRounds` / `rotateContextTokens` / `rotateContextChars` / `rotateStateRepeats` 时，用
+ *     可注入 `sessionFactory`（默认 `createCleanSessionWithFramework`：真实 DSH `agents.create` +
+ *     `agentPresets.mount` + workspace 归组 + 标题/定时任务继承）建同 cwd/同 preset 的干净会话，
+ *     CAS 改写 `session-map.json`，只把 Delta 注入新会话；旧会话不杀、不 dispose。
+ *     换新中该槽位 defer（原件留在 outbox/inbox，下一 tick 再投）；失败则冷却期内继续投旧会话。
+ *     回滚：`sessionRotate: false` 并重启；已换新的槽位可把 session-map slots.<槽> 改回旧 id。
+ *   - 未改协议原文（local/protocol/AGENTS.md 仍为旧口径，受保护路径待 U 提案）；系统提示侧由
+ *     preset-cordis 的 persona suffix 承载同源固定指令（本文件只提供 relay 兜底短约束）。
  */
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 export const name = 'dsh-relay-watch'
 
@@ -85,6 +102,27 @@ const DEFAULTS = {
   teamRoute: false,
   /** Team Lead 所在槽位（默认 U）；仅 teamRoute=true 时使用。 */
   teamLeadSlot: 'U',
+  /** v0.8.0（2026-12-29 relay-slim）：relay 注入瘦身为极简 Delta；false = 完全回旧行为（全文注入）。 */
+  slim: true,
+  /** relay 注入前的固定短约束（系统提示末尾另有同源全文；这里作为兜底）。false = 不加。 */
+  slimDiscipline: true,
+  /** 长会话自动换新（干净会话）：默认启用；阈值到达时由 relay 建新会话并改指 session-map。
+   *  回滚：设 false 并重启宿主（旧会话不删，map 改回旧 id 即可）。 */
+  sessionRotate: true,
+  /** 轮数硬阈值：同一 slot、同一会话自上次换新后 relay 成功投递次数 >= 该值。 */
+  rotateRounds: 8,
+  /** 上下文 token 硬阈值：读 sessionProjections.contextPressure（projectedTokens || pressureTokens）。 */
+  rotateContextTokens: 120000,
+  /** 上下文/注入字符硬阈值：自上次换新后 relay 注入累计字符数（无精确 context chars 投影时的实测代理）。 */
+  rotateContextChars: 240000,
+  /** 同一状态/矩阵文件被引用回传的次数硬阈值。 */
+  rotateStateRepeats: 2,
+  /** 换新失败后的冷却，避免每个 tick 重试；冷却期内继续投旧会话（不丢件、不卡队列）。 */
+  rotateCooldownMs: 300000,
+  /** 新会话标题后缀（保留旧标题中的角色关键词，relay-dispatch 的 titleKey 校验才能过）。 */
+  rotateTitleSuffix: '（续）',
+  /** 参与自动换新的槽位；不在列表里的槽位（ISO/CR/E/G/J/T 等）不受影响。 */
+  rotateSlots: ['U', 'A', 'B', 'C', 'D', 'F', 'I', 'V'],
 }
 
 
@@ -262,6 +300,483 @@ export function assertIsoMentionShapeOf (content) {
   return text[0].text
 }
 
+// ══ v0.8.0（2026-12-29 relay-slim）════════════════════════════════════════════
+// 目标：relay 只注入「本轮增量变化（Delta）」+ 原件指针；长会话达到硬阈值时换新干净会话。
+// 设计约束：
+//   · 纯函数可单测（extractStateFileRefs / decideSessionRotation / parseDeltaOf / buildSlimInjection）；
+//   · 换新会话必须走可注入 factory（默认 createCleanSessionWithFramework：真实 DSH session 接口），
+//     测试用 fake factory，不新建/不杀真实会话；
+//   · 用户五段式只用于 U→用户最终回复；relay 内部注入一律 Delta（除非显式标 user-facing）。
+
+/** relay 注入前的固定短约束；系统提示末尾另有同源全文（preset-cordis persona suffix），这里是兜底。 */
+export const RELAY_SLIM_FIXED = '【relay 短约束】思考极简、单次推进；禁止过渡/结束词（Good/End/Okay/Now/Final/I will write）、禁止反复自检；回函只写本轮 Delta：【结论】1句 + 【变更/冲突】<=5条（精确路径/数值/sha16）+ 【下一步】1句；冲突以磁盘实测为准即停笔；不复述旧矩阵/历史哈希/旧全文，细节只读原件。U→用户最终回复仍按五段式，内部回函不写五段。'
+
+const DELTA_LIMITS = { conclusion: 140, change: 180, next: 120, maxChanges: 5 }
+
+function deltaClean (s) {
+  return String(s === undefined || s === null ? '' : s)
+    .replace(/`([^`]*)`/gu, '$1')
+    .replace(/\*\*|__/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+}
+
+function deltaCap (s, max) {
+  const t = deltaClean(s)
+  if (t.length <= max) return t
+  const cut = t.slice(0, max)
+  const m = /[\s\S]*[。；;！？!?]/u.exec(cut)
+  if (m !== null && m[0].length >= Math.floor(max * 0.5)) return m[0].trim()
+  return cut.trimEnd() + '…'
+}
+
+function deltaStripBullet (s) {
+  return deltaClean(String(s === undefined || s === null ? '' : s).replace(/^\s*(?:>\s*)?(?:[-*+]\s+|\d+[.)]\s+)/u, ''))
+}
+
+/** 行内证据强度：路径/数值/sha16/变更冲突词。 */
+function deltaEvidenceScore (s) {
+  const t = deltaClean(s)
+  let score = 0
+  if (/(?:[A-Za-z]:[\\/]|(?:^|[\s（(])(?:local|docs|skills|scripts|tests?|src|lib|sent|inbox|outbox|state|release|config|plugins)[\\/])[^\s，。；;]+/u.test(t)) score += 4
+  if (/(?:^|[^0-9a-f])[0-9a-f]{7,16}(?:[^0-9a-f]|$)/u.test(t) || /sha16|sha256|sha1/iu.test(t)) score += 3
+  if (/\d[\d,.]*\s*(?:%|B|KB|bytes?|字节|行|条|个)?/u.test(t)) score += 2
+  if (/(?:变更|冲突|撤销|更正|修正|改为|更新|替换|未闭合|不签|冻结|统一|PASS|FAIL|BLOCKED|结论|差异|偏差|待|必须|禁止|不得)/iu.test(t)) score += 2
+  return score
+}
+
+/** 超长证据行：只保留带证据的 `；` 分句，避免把整段旧矩阵原文带回注入。 */
+function deltaCompactEvidence (line, max) {
+  const s = deltaClean(line)
+  if (s.length <= max) return s
+  const clauses = s.split(/[；;]/u).map((x) => deltaClean(x)).filter((x) => x !== '')
+  const picked = []
+  let size = 0
+  for (const c of clauses) {
+    if (deltaEvidenceScore(c) < 2) continue
+    if (size + c.length + 1 > max) continue
+    picked.push(c)
+    size += c.length + 1
+  }
+  if (picked.length > 0) return deltaCap(picked.join('；'), max)
+  return deltaCap(s, max)
+}
+
+/** 状态/矩阵文件路径判定：路径段或文件名含 state/status/matrix/ledger/acceptance/checkpoint/状态/矩阵/台账。 */
+function isStateLikeRef (p) {
+  const low = String(p).replace(/\\/gu, '/').toLowerCase()
+  if (/(?:^|\/)(?:state|states|status|matrix|ledger|checkpoint)(?:\/|$)/u.test(low)) return true
+  const base = low.split('/').pop() || ''
+  return /(?:state|status|matrix|ledger|acceptance|checkpoint|状态|矩阵|台账)/u.test(base)
+}
+
+/** 从注入正文里提取「状态/矩阵文件」引用（纯函数；用于重复回传 >=2 次判定）。 */
+export function extractStateFileRefs (text) {
+  const src = String(text === undefined || text === null ? '' : text).replace(/\r/gu, '')
+  const out = new Set()
+  const push = (raw) => {
+    let p = String(raw || '').trim().replace(/^[`'"(（\[【]+|[`'"）)\]】]+$/gu, '').replace(/[，。；;,：:]+$/u, '')
+    if (p === '') return
+    p = p.replace(/\\/gu, '/')
+    if (!isStateLikeRef(p)) return
+    out.add(p.toLowerCase())
+  }
+  for (const m of src.matchAll(/[A-Za-z]:[\\/][^\s`"'，。；;（）()]+/gu)) push(m[0])
+  for (const m of src.matchAll(/(?:[\p{L}\p{N}_.-]+[\\/])+[\p{L}\p{N}_.-]+\.(?:json|jsonl|md|markdown|csv|ya?ml|txt)/gu)) push(m[0])
+  for (const m of src.matchAll(/[\p{L}\p{N}_.-]*(?:state|status|matrix|ledger|acceptance|checkpoint|状态|矩阵|台账)[\p{L}\p{N}_.-]*\.(?:json|jsonl|md|markdown|csv|ya?ml|txt)/giu)) push(m[0])
+  const all = [...out].sort()
+  // 完整路径与它的裸文件基名同时被匹配时，只留完整路径（否则同一引用被计两次）。
+  return all.filter((p) => all.some((q) => q !== p && q.endsWith('/' + p)) === false)
+}
+
+/** 纯函数：把本批消息里出现的状态文件引用计数 +1。 */
+export function bumpStateRefCounts (counts, refs) {
+  const next = { ...(counts !== null && typeof counts === 'object' ? counts : {}) }
+  for (const ref of Array.isArray(refs) ? refs : []) {
+    if (typeof ref !== 'string' || ref === '') continue
+    next[ref] = (Number(next[ref]) || 0) + 1
+  }
+  return next
+}
+
+/** 纯函数：当前重复回传最多的状态文件。 */
+export function maxStateRefCount (counts) {
+  let best = { ref: null, count: 0 }
+  for (const [ref, n] of Object.entries(counts !== null && typeof counts === 'object' ? counts : {})) {
+    const c = Number(n) || 0
+    if (c > best.count) best = { ref, count: c }
+  }
+  return best
+}
+
+/**
+ * 纯函数：长会话换新/压缩判定。
+ * stats = { rounds, contextTokens, contextChars, stateRefCounts }
+ * 返回 { action: 'none'|'rotate', reasons: [{code,value,threshold,detail,ref?}] }
+ */
+export function decideSessionRotation (stats = {}, cfg = {}) {
+  const rounds = Math.max(0, Number(stats.rounds) || 0)
+  const contextTokens = Math.max(0, Number(stats.contextTokens) || 0)
+  const contextChars = Math.max(0, Number(stats.contextChars) || 0)
+  const counts = stats.stateRefCounts !== null && typeof stats.stateRefCounts === 'object' ? stats.stateRefCounts : {}
+  const limitRounds = Number(cfg.rotateRounds ?? 8)
+  const limitTokens = Number(cfg.rotateContextTokens ?? 120000)
+  const limitChars = Number(cfg.rotateContextChars ?? 240000)
+  const limitRefs = Number(cfg.rotateStateRepeats ?? 2)
+  const reasons = []
+  if (Number.isFinite(limitRounds) && limitRounds > 0 && rounds >= limitRounds) {
+    reasons.push({ code: 'ROUNDS', value: rounds, threshold: limitRounds, detail: 'relay 轮数 ' + rounds + ' >= ' + limitRounds })
+  }
+  if (Number.isFinite(limitTokens) && limitTokens > 0 && contextTokens >= limitTokens) {
+    reasons.push({ code: 'CONTEXT_TOKENS', value: contextTokens, threshold: limitTokens, detail: '上下文 token ' + contextTokens + ' >= ' + limitTokens })
+  }
+  if (Number.isFinite(limitChars) && limitChars > 0 && contextChars >= limitChars) {
+    reasons.push({ code: 'CONTEXT_CHARS', value: contextChars, threshold: limitChars, detail: '上下文/注入字符 ' + contextChars + ' >= ' + limitChars })
+  }
+  const worst = maxStateRefCount(counts)
+  if (Number.isFinite(limitRefs) && limitRefs > 0 && worst.ref !== null && worst.count >= limitRefs) {
+    reasons.push({ code: 'STATE_REF_REPEAT', value: worst.count, threshold: limitRefs, ref: worst.ref, detail: '同一状态文件重复回传 ' + worst.count + ' >= ' + limitRefs + ': ' + worst.ref })
+  }
+  return { action: reasons.length > 0 ? 'rotate' : 'none', reasons }
+}
+
+/** 纯函数：显式标记的「面向用户」回复（优先于 Delta 瘦身；普通 relay 内部件不应带这些标记）。 */
+export function isUserFacingRelayReply (fileName, body) {
+  const f = String(fileName === undefined || fileName === null ? '' : fileName)
+  const b = String(body === undefined || body === null ? '' : body)
+  if (/^to-(?:USER|用户)-/iu.test(f)) return true
+  if (/^user-(?:reply|final)-/iu.test(f)) return true
+  if (/<!--\s*relay:user-facing\s*-->/iu.test(b)) return true
+  if (/^\s*【面向用户[^】]*】/mu.test(b)) return true
+  return false
+}
+
+/**
+ * 纯函数：从回函/派单正文提取极简 Delta。
+ * 优先显式 `【结论】/【变更/冲突】/【下一步】`；没有则从 `【本轮处理】`、标题、带路径/数值/sha16 的
+ * 证据行回退。用户四/五段式（一句话状态/主要任务/任务进度/必须做/可选做/用户可见验证项）绝不带回注入。
+ */
+export function parseDeltaOf (text) {
+  const raw = String(text === undefined || text === null ? '' : text)
+    .replace(/\r\n?/gu, '\n')
+    .replace(/<!--[\s\S]*?-->/gu, ' ')
+    .trim()
+  const info = raw.split('\n').map((line) => ({ text: line, fence: false, excluded: false }))
+  let inFence = false
+  for (const row of info) {
+    if (/^\s*```/u.test(row.text)) { inFence = !inFence; row.fence = true; continue }
+    if (inFence) row.fence = true
+  }
+  let excluded = false
+  for (const row of info) {
+    if (row.fence) continue
+    const hm = /^\s*(?:[-*]\s*)?【([^】]+)】/u.exec(row.text)
+    if (hm !== null) {
+      excluded = /^(?:下一步用户必须做|下一步用户可选做|当前这段对话的主要任务|任务进度|用户可见验证项)$/u.test(hm[1])
+    }
+    row.excluded = excluded
+  }
+  const headerOf = (row) => {
+    const m = /^\s*(?:[-*]\s*)?【([^】]+)】\s*(.*)$/u.exec(row.text)
+    return m === null ? null : { name: m[1], tail: m[2] }
+  }
+  const section = (nameRe) => {
+    for (let i = 0; i < info.length; i += 1) {
+      const row = info[i]
+      if (row.fence || row.excluded) continue
+      const h = headerOf(row)
+      if (h === null || nameRe.test(h.name) === false) continue
+      const parts = []
+      if (h.tail.trim() !== '') parts.push(h.tail.trim())
+      for (let j = i + 1; j < info.length; j += 1) {
+        const next = info[j]
+        if (next.fence || next.excluded) break
+        if (/^\s*(?:[-*]\s*)?【[^】]+】/u.test(next.text)) break
+        if (/^\s*#{1,6}\s+/u.test(next.text)) break
+        if (next.text.trim() === '') break
+        parts.push(next.text.trim())
+      }
+      return parts
+    }
+    return null
+  }
+  const cleanLines = (parts) => (parts || []).map((p) => deltaStripBullet(p)).filter((p) => p !== '')
+  const conclusionParts = section(/^结论$/u)
+  let changeParts = section(/^(?:变更\/冲突|变更与冲突)$/u)
+  if (changeParts === null) {
+    const a = section(/^变更$/u) || []
+    const b = section(/^冲突$/u) || []
+    changeParts = a.length + b.length > 0 ? a.concat(b) : null
+  }
+  const nextParts = section(/^下一步$/u)
+  let conclusion = ''
+  let changes = []
+  let next = ''
+  if (conclusionParts !== null) conclusion = deltaCap(cleanLines(conclusionParts).join(' '), DELTA_LIMITS.conclusion)
+  if (changeParts !== null) changes = cleanLines(changeParts).slice(0, DELTA_LIMITS.maxChanges).map((x) => deltaCompactEvidence(x, DELTA_LIMITS.change))
+  if (nextParts !== null) next = deltaCap(cleanLines(nextParts).join(' '), DELTA_LIMITS.next)
+
+  if (conclusion === '') {
+    for (const row of info) {
+      if (row.fence || row.excluded) continue
+      const m = /^\s*(?:[-*]\s*)?【本轮处理】\s*(.+)$/u.exec(row.text)
+      if (m !== null) { conclusion = deltaCap(m[1], DELTA_LIMITS.conclusion); break }
+    }
+  }
+  if (conclusion === '') {
+    for (const row of info) {
+      if (row.fence || row.excluded) continue
+      const m = /^\s*(?:[-*]\s*)?【结论】\s*(.+)$/u.exec(row.text)
+      if (m !== null) { conclusion = deltaCap(m[1], DELTA_LIMITS.conclusion); break }
+    }
+  }
+  if (conclusion === '') {
+    for (const row of info) {
+      if (row.fence) continue
+      const m = /^\s*(?:[-*]\s*)?【一句话状态(?:-\d{1,2}(?::\d{2}){1,2})?】\s*(.+)$/u.exec(row.text)
+      if (m !== null) { conclusion = deltaCap(m[1], DELTA_LIMITS.conclusion); break }
+    }
+  }
+  if (conclusion === '') {
+    for (const row of info) {
+      if (row.fence || row.excluded) continue
+      const m = /^\s*#{1,6}\s+(.+)$/u.exec(row.text)
+      if (m !== null) { conclusion = deltaCap(m[1], DELTA_LIMITS.conclusion); break }
+    }
+  }
+  if (conclusion === '') {
+    for (const row of info) {
+      if (row.fence || row.excluded) continue
+      const t = row.text.trim()
+      if (t === '' || /^[-*]{3,}$/u.test(t) || /^【[^】]+】/u.test(t)) continue
+      if (/^(?:类型|规格文件|派单时间|时间|任务号|从哪来|为什么现在做|上游依赖|执行槽位|target|选择器锚点|平台|开发模式)\s*[:：]/iu.test(t)) continue
+      conclusion = deltaCap(deltaStripBullet(t), DELTA_LIMITS.conclusion)
+      break
+    }
+  }
+  if (conclusion === '') conclusion = '（原文无结论）'
+
+  if (changes.length === 0) {
+    const cands = []
+    for (let i = 0; i < info.length; i += 1) {
+      const row = info[i]
+      if (row.fence || row.excluded) continue
+      const t = row.text.trim()
+      if (t === '' || /^\s*#{1,6}\s+/u.test(t) || /^[-*]{3,}$/u.test(t) || /^```/u.test(t)) continue
+      if (/^\s*【[^】]+】/u.test(t)) continue
+      if (/^\s*(?:[-*]\s*)?(?:类型|规格文件|派单时间|时间|任务号|从哪来|为什么现在做|上游依赖|执行槽位|target|选择器锚点|平台|开发模式)\s*[:：]/iu.test(t)) continue
+      const isBullet = /^\s*(?:[-*+]\s+|\d+[.)]\s+)/u.test(row.text)
+      const clean = deltaStripBullet(row.text)
+      if (clean === '' || clean === conclusion) continue
+      const score = deltaEvidenceScore(clean) + (isBullet ? 1 : 0)
+      if (score < 2) continue
+      cands.push({ clean, score, i })
+    }
+    cands.sort((a, b) => (b.score - a.score) || (a.i - b.i))
+    for (const c of cands) {
+      if (changes.length >= DELTA_LIMITS.maxChanges) break
+      const item = deltaCompactEvidence(c.clean, DELTA_LIMITS.change)
+      if (item === '' || changes.includes(item)) continue
+      changes.push(item)
+    }
+  }
+
+  if (next === '') {
+    for (const row of info) {
+      if (row.fence || row.excluded) continue
+      const m = /^\s*(?:[-*]\s*)?(?:\*\*)?(?:下一步|回函)(?:\*\*)?\s*[:：]\s*(.+)$/u.exec(row.text)
+      if (m !== null) { next = deltaCap(m[1], DELTA_LIMITS.next); break }
+    }
+  }
+  if (next === '') {
+    const idx = info.findIndex((r) => !r.fence && !r.excluded && /^\s*#{1,6}\s+回函要求/u.test(r.text))
+    if (idx >= 0) {
+      for (let j = idx + 1; j < info.length; j += 1) {
+        const row = info[j]
+        if (row.fence || row.excluded) break
+        if (/^\s*#{1,6}\s+/u.test(row.text)) break
+        const c = deltaStripBullet(row.text)
+        if (c !== '') { next = deltaCap(c, DELTA_LIMITS.next); break }
+      }
+    }
+  }
+  if (next === '') next = '无独立下一步；按原件执行。'
+
+  const source = (conclusionParts !== null || changeParts !== null || nextParts !== null) ? 'delta' : 'legacy'
+  return { conclusion, changes, next, source }
+}
+
+/** 纯函数：生成 relay 注入文本（极简 Delta + 原件指针；用户可见回复保留五段式）。 */
+export function buildSlimInjection (opts = {}) {
+  const kind = String(opts.kind || 'outbox')
+  const fileName = String(opts.fileName || '')
+  const body = String(opts.body === undefined || opts.body === null ? '' : opts.body)
+  const targetSlot = String(opts.targetSlot || '')
+  const pointer = opts.pointer !== null && typeof opts.pointer === 'object' ? opts.pointer : null
+  const discipline = opts.discipline === undefined ? RELAY_SLIM_FIXED : String(opts.discipline || '')
+  const label = kind === 'team'
+    ? '[A 回函直投 · 非用户决策/U 验收] '
+    : (kind === 'inbox' ? '[relay] 收到回函文件 ' : '[relay] 下游派单 ')
+  const header = label + fileName + (kind === 'team' || targetSlot === '' ? '' : ' · 目标 ' + targetSlot)
+  if (opts.userFacing === true || isUserFacingRelayReply(fileName, body)) {
+    return header + '\n\n[用户可见回复 · 保留五段式]\n' + body
+  }
+  const delta = parseDeltaOf(body)
+  const out = [header]
+  if (discipline !== '') out.push(discipline)
+  out.push('【结论】' + delta.conclusion)
+  out.push('【变更/冲突】')
+  if (delta.changes.length === 0) out.push('- 无（原文未提取到路径/数值/sha16 变更）')
+  else for (const c of delta.changes) out.push('- ' + c)
+  out.push('【下一步】' + delta.next)
+  if (pointer !== null && typeof pointer.path === 'string' && pointer.path !== '') {
+    out.push('【原件】' + pointer.path + ' · ' + String(pointer.bytes ?? '?') + 'B · sha16=' + String(pointer.sha16 || '?'))
+  }
+  return out.join('\n')
+}
+
+function normFsPath (p) {
+  return String(p === undefined || p === null ? '' : p).replace(/[\\/]+/gu, '/').replace(/\/$/u, '').toLowerCase()
+}
+
+/** 定时任务请求映射（与 ctx-session-factory 同口径；换新时尽可能继承旧会话的 active 定时任务）。 */
+function scheduleRequestOf (record) {
+  const base = { title: String(record?.title ?? '').trim(), prompt: String(record?.prompt ?? '') }
+  switch (record?.kind) {
+    case 'daily': return { ...base, daily: { time: record.time, time_zone: record.timeZone } }
+    case 'weekly': return { ...base, weekly: { time: record.time, time_zone: record.timeZone, weekdays: record.weekdays } }
+    case 'cron': return { ...base, cron: { expression: record.expression, time_zone: record.timeZone } }
+    case 'every': return { ...base, every_seconds: record.everySeconds }
+    case 'at': return { ...base, at: record.scheduledAt }
+    default: return null
+  }
+}
+
+/**
+ * 真实 DSH 会话 factory（默认落点；可被 config.sessionFactory 覆盖用于测试）。
+ * 动作：同 cwd + 同 agentPreset 新建空会话 → 改标题 → 挂工作区 → 校验 preset/live → 尽力继承旧会话定时任务。
+ * 不杀旧会话、不 dispose 旧会话；失败返回 { ok:false, code, error }。
+ */
+export async function createCleanSessionWithFramework (ctx, opts = {}) {
+  const oldSessionId = String(opts.oldSessionId || '')
+  const slot = String(opts.slot || '')
+  const cwd = String(opts.cwd || '')
+  let presetId = String(opts.presetId || '')
+  const title = String(opts.title || '')
+  if (oldSessionId === '' || cwd === '') return { ok: false, code: 'E_INPUT', error: 'oldSessionId/cwd 必填' }
+  if (typeof ctx?.agents?.create !== 'function') return { ok: false, code: 'E_NO_AGENT_CREATE', error: 'ctx.agents.create 不可用' }
+  const reg = (() => { try { return ctx.get('workspaceRegistry') } catch (e) { return undefined } })()
+  if (reg === undefined || typeof reg.list !== 'function') return { ok: false, code: 'E_NO_WORKSPACE_REGISTRY', error: 'workspaceRegistry 不可用' }
+  const ws = reg.list().find((w) => w && normFsPath(w.path) === normFsPath(cwd))
+  if (ws === undefined) return { ok: false, code: 'E_WORKSPACE_NOT_FOUND', error: '未找到工作区: ' + cwd, cwd }
+  const oldAgent = (() => { try { return ctx.agents.get?.(oldSessionId) } catch (e) { return undefined } })()
+  if (presetId === '') {
+    try {
+      const presets = ctx.get('agentPresets')
+      const session = ctx.get('sessions')?.get?.(oldSessionId)
+      const sp = ctx.get('sessionProjections')
+      const p = session === undefined ? undefined : sp?.stateOf?.(session, 'agentPreset')
+      if (typeof p === 'string' && p !== '') presetId = p
+      else if (presets?.composedPreset && oldAgent !== undefined) presetId = String(presets.composedPreset(oldAgent.ctx) ?? '')
+    } catch (e) {}
+  }
+  if (presetId === '') presetId = 'cordis'
+  // U/A 换新必须能继承旧会话的 active 定时任务；根作用域拿不到 schedule 服务就拒绝（防同槽双会话）。
+  const scheduleSvc = (() => { try { return ctx.get('schedule') } catch (e) { return undefined } })()
+  if ((slot === 'U' || slot === 'A') && (scheduleSvc === undefined || typeof scheduleSvc.list !== 'function' || typeof scheduleSvc.create !== 'function')) {
+    return { ok: false, code: 'E_SCHEDULE_UNAVAILABLE', error: 'U/A 换新需要 schedule 服务继承定时任务；根作用域不可用，拒绝新建以免旧定时任务留在旧会话' }
+  }
+  const agentOptions = {}
+  try {
+    if (oldAgent?.options?.provider !== undefined) agentOptions.provider = oldAgent.options.provider
+    if (oldAgent?.options?.model !== undefined) agentOptions.model = oldAgent.options.model
+  } catch (e) {}
+  const sessionId = 'session-' + randomUUID()
+  let handle
+  try {
+    handle = await ctx.agents.create({
+      sessionId,
+      meta: { cwd, agentPreset: presetId },
+      agentOptions,
+      setup: async (agentCtx) => {
+        const presets = (() => { try { return ctx.get('agentPresets') } catch (e) { return undefined } })()
+        if (presets !== undefined && typeof presets.mount === 'function') await presets.mount(agentCtx, presetId)
+      },
+    })
+  } catch (e) {
+    return { ok: false, code: 'E_CREATE', error: String((e && e.message) || e), sessionId }
+  }
+  let renamed = title
+  let renameError = null
+  try {
+    const sessions = ctx.get('sessions')
+    const titles = ctx.get('sessionTitle')
+    const session = sessions?.get?.(sessionId) ?? handle?.agent?.session
+    if (titles !== undefined && session !== undefined && typeof titles.rename === 'function') {
+      const snap = titles.rename(session, title)
+      renamed = snap?.title ?? title
+    } else if (title !== '') renameError = 'sessionTitle/sessions 不可用'
+  } catch (e) { renameError = String((e && e.message) || e) }
+  let workspaceAttached = false
+  try {
+    await ws.attachSession(sessionId)
+    workspaceAttached = true
+    try {
+      const fresh = reg.list().find((w) => w && w.id === ws.id)
+      if (Array.isArray(fresh?.sessionIds)) workspaceAttached = fresh.sessionIds.includes(sessionId)
+    } catch (e) {}
+  } catch (e) { workspaceAttached = false }
+  let schedule = { attempted: false, ok: true, created: 0, failed: [] }
+  try {
+    const svc = scheduleSvc
+    if (svc !== undefined && typeof svc.list === 'function' && typeof svc.create === 'function') {
+      schedule = { attempted: true, ok: true, created: 0, failed: [] }
+      let records = []
+      try { records = await svc.list({ sessionId: oldSessionId }) } catch (e) { records = []; schedule.error = String((e && e.message) || e) }
+      for (const rec of Array.isArray(records) ? records : []) {
+        const req = scheduleRequestOf(rec)
+        if (req === null) { schedule.failed.push({ id: rec?.id, reason: 'unsupported-kind' }); continue }
+        try {
+          const created = await svc.create(sessionId, req)
+          schedule.created += 1
+          try { await svc.delete({ sessionId: oldSessionId, id: rec.id }) } catch (de) { schedule.failed.push({ id: rec?.id, op: 'delete', error: String((de && de.message) || de) }) }
+          if (created?.id === undefined) schedule.failed.push({ id: rec?.id, reason: 'no-id' })
+        } catch (ce) { schedule.failed.push({ id: rec?.id, op: 'create', error: String((ce && ce.message) || ce) }) }
+      }
+      schedule.ok = schedule.failed.length === 0
+    }
+  } catch (e) { schedule = { attempted: true, ok: false, created: 0, failed: [{ error: String((e && e.message) || e) }] } }
+  const agent = (() => { try { return ctx.agents.get?.(sessionId) ?? handle?.agent } catch (e) { return handle?.agent } })()
+  let composed = null
+  try {
+    const presets = ctx.get('agentPresets')
+    if (presets?.composedPreset && agent !== undefined) composed = presets.composedPreset(agent.ctx) ?? null
+  } catch (e) {}
+  if (agent === undefined || workspaceAttached === false || composed === null) {
+    try { await handle?.dispose?.() } catch (e) {}
+    const code = workspaceAttached === false ? 'E_WORKSPACE_ATTACH_FAILED' : (composed === null ? 'E_MUTE' : 'E_NO_AGENT')
+    return {
+      ok: false,
+      code,
+      sessionId,
+      workspaceAttached,
+      preset: composed,
+      error: code === 'E_WORKSPACE_ATTACH_FAILED' ? '新会话未能挂进工作区，已回收' : (code === 'E_MUTE' ? '新会话未挂上预设（哑会话），已回收' : '新会话未上线，已回收'),
+    }
+  }
+  return {
+    ok: true,
+    sessionId,
+    title: renamed,
+    preset: composed,
+    presetRequested: presetId,
+    workspace: { id: ws.id, path: ws.path },
+    workspaceAttached,
+    renameError,
+    schedule,
+  }
+}
+
 /** Resolve the preset id the framework actually composed for one Agent. */
 function presetOfAgent(ctx, agent) {
   if (!agent) return null
@@ -350,8 +865,18 @@ export function apply(ctx, config = {}) {
   const LEDGER = join(DIR.state, 'dispatch-ledger.json')
   const state = {
     startedAt: new Date().toISOString(),
-    plugin: name + '@0.7.0',
+    plugin: name + '@0.8.0',
     base: BASE,
+    slim: cfg.slim,
+    sessionRotate: cfg.sessionRotate,
+    rotateSlots: Array.isArray(cfg.rotateSlots) ? cfg.rotateSlots.join(',') : String(cfg.rotateSlots),
+    slimDeliveries: 0,
+    slimLegacy: 0,
+    sessionRotations: 0,
+    sessionRotateFails: 0,
+    rotationDeferred: 0,
+    lastRotation: null,
+    lastRotateError: null,
     crashSlot: cfg.crashSlot,
     crashQuietMs: cfg.crashQuietMs,
     crashMaxHoldMs: cfg.crashMaxHoldMs,
@@ -605,6 +1130,308 @@ export function apply(ctx, config = {}) {
       })
       return { ok: true, attachments: extra.length }
     } catch (e) { return { ok: false, reason: 'followup-threw: ' + (e && e.message) } }
+  }
+
+  // ══ v0.8.0 relay-slim：长会话换新（干净会话）统计/判定/执行 ═══════════════════
+  const SLIM_STATE = join(DIR.state, 'relay-slim-state.json')
+  const rotationInFlight = new Set()
+  const rotationLast = new Map() // slot -> { at, ok }
+  const readSlimState = () => {
+    let j
+    try { j = JSON.parse(readIfExists(SLIM_STATE) || '{}') } catch (e) { j = {} }
+    if (j === null || typeof j !== 'object' || Array.isArray(j)) j = {}
+    if (j.slots === null || typeof j.slots !== 'object' || Array.isArray(j.slots)) j.slots = {}
+    if (!Array.isArray(j.rotations)) j.rotations = []
+    if (j.version === undefined) j.version = 1
+    return j
+  }
+  const writeSlimState = (j) => {
+    try {
+      j.updatedAt = new Date().toISOString()
+      if (j.rotations.length > 30) j.rotations = j.rotations.slice(-30)
+      writeFileSync(SLIM_STATE, JSON.stringify(j, null, 1) + '\n', 'utf8')
+      return true
+    } catch (e) {
+      state.lastError = 'slim-state-write :: ' + (e && e.message)
+      logLine('SLIM-STATE-WRITE-FAIL :: ' + ((e && e.message) || String(e)))
+      return false
+    }
+  }
+  const sessionOfId = (id) => {
+    try {
+      const a = ctx.agents.get(id)
+      if (a && a.session !== undefined) return a.session
+    } catch (e) {}
+    try { return ctx.get('sessions')?.get?.(id) } catch (e) { return undefined }
+  }
+  const rosterRowOf = (id) => {
+    try {
+      const j = JSON.parse(readFileSync(join(DIR.state, 'sessions.json'), 'utf8'))
+      return (Array.isArray(j.rows) ? j.rows : []).find((r) => r !== null && typeof r === 'object' && r.id === id) ?? null
+    } catch (e) { return null }
+  }
+  /** 读出旧会话的 title/cwd/preset（供换新 factory 用；读不到则空串，由 factory 报错）。 */
+  const sessionInfoOf = (id, slot, stored) => {
+    const s = sessionOfId(id)
+    const agent = (() => { try { return ctx.agents.get(id) } catch (e) { return undefined } })()
+    let title = null
+    try {
+      const t = ctx.get('sessionTitle')?.get?.(s)
+      if (typeof t === 'string') title = t
+      else if (t !== null && typeof t === 'object' && typeof t.title === 'string') title = t.title
+    } catch (e) {}
+    const row = rosterRowOf(id)
+    if ((title === null || title === '') && row && typeof row.title === 'string') title = row.title
+    if ((title === null || title === '') && stored && typeof stored.title === 'string') title = stored.title
+    let cwd = null
+    try {
+      const h = s?.header
+      if (h && typeof h.cwd === 'string') cwd = h.cwd
+      else if (s?.meta && typeof s.meta.cwd === 'string') cwd = s.meta.cwd
+    } catch (e) {}
+    if ((cwd === null || cwd === '') && row && typeof row.cwd === 'string') cwd = row.cwd
+    if ((cwd === null || cwd === '') && stored && typeof stored.cwd === 'string') cwd = stored.cwd
+    let preset = null
+    try {
+      const presets = ctx.get('agentPresets')
+      if (presets !== undefined && typeof presets.composedPreset === 'function' && agent !== undefined) preset = presets.composedPreset(agent.ctx) ?? null
+    } catch (e) {}
+    if (!preset && agent !== undefined) preset = presetOfAgent(ctx, agent)
+    if (!preset) {
+      try {
+        const sp = ctx.get('sessionProjections')
+        if (sp !== undefined && typeof sp.stateOf === 'function' && s !== undefined) {
+          const p = sp.stateOf(s, 'agentPreset')
+          if (typeof p === 'string' && p !== '') preset = p
+        }
+      } catch (e) {}
+    }
+    if (!preset && stored && typeof stored.preset === 'string') preset = stored.preset
+    return { title: title || '', cwd: cwd || '', preset: preset || '' }
+  }
+  const contextTokensOf = (id) => {
+    try {
+      const sp = ctx.get('sessionProjections')
+      if (sp === undefined || typeof sp.stateOf !== 'function') return 0
+      const s = sessionOfId(id)
+      if (s === undefined) return 0
+      const p = sp.stateOf(s, 'contextPressure')
+      let n = Number(p?.projectedTokens ?? p?.pressureTokens ?? p?.surfaceTokens)
+      if (!Number.isFinite(n)) {
+        const b = sp.stateOf(s, 'contextBreakdown')
+        n = Number(b?.surfaceTokens)
+      }
+      return Number.isFinite(n) && n > 0 ? n : 0
+    } catch (e) { return 0 }
+  }
+  const slotStateOf = (slimState, slot, targetId) => {
+    const prev = slimState.slots[slot]
+    if (prev !== null && typeof prev === 'object' && prev.sessionId === targetId) return prev
+    const fresh = { sessionId: targetId, rounds: 0, injectedChars: 0, stateRefs: {}, createdAt: new Date().toISOString() }
+    slimState.slots[slot] = fresh
+    return fresh
+  }
+  const rotationCooling = (slot) => {
+    const last = rotationLast.get(slot)
+    if (last === undefined) return false
+    if (last.ok === true) return false
+    return Date.now() - last.at < Math.max(1000, Number(cfg.rotateCooldownMs) || 0)
+  }
+  const rotationStatsOf = (slot, targetId, slimState) => {
+    const st = slimState.slots[slot]
+    if (st === undefined || st === null || st.sessionId !== targetId) {
+      return { rounds: 0, contextChars: 0, stateRefCounts: {}, contextTokens: contextTokensOf(targetId), stored: null }
+    }
+    return {
+      rounds: Number(st.rounds) || 0,
+      contextChars: Number(st.injectedChars) || 0,
+      stateRefCounts: st.stateRefs !== null && typeof st.stateRefs === 'object' ? st.stateRefs : {},
+      contextTokens: contextTokensOf(targetId),
+      stored: st,
+    }
+  }
+  const startRotation = (slot, targetId, decision, trigger = 'gate') => {
+    if (rotationInFlight.has(slot)) return
+    rotationInFlight.add(slot)
+    const run = async () => {
+      const slimState = readSlimState()
+      const st = slimState.slots[slot]
+      if (st !== undefined && st !== null && st.sessionId !== targetId) return { ok: false, code: 'E_SESSION_CHANGED' }
+      const info = sessionInfoOf(targetId, slot, st)
+      if (info.cwd === '') {
+        const err = { at: new Date().toISOString(), slot, old: targetId, code: 'E_NO_CWD', error: '无法确定旧会话 cwd，拒绝建新会话' }
+        state.sessionRotateFails += 1
+        state.lastRotateError = err
+        rotationLast.set(slot, { at: Date.now(), ok: false })
+        logLine('SLIM-ROTATE-FAIL ' + slot + ' ' + targetId + ' :: ' + err.code)
+        return { ok: false, ...err }
+      }
+      const baseTitle = info.title || (st && st.title) || (slot + '·续')
+      const title = baseTitle + String(cfg.rotateTitleSuffix || '')
+      const presetId = info.preset || (st && st.preset) || 'cordis'
+      const factory = typeof cfg.sessionFactory === 'function' ? cfg.sessionFactory : createCleanSessionWithFramework
+      let created
+      try {
+        created = await factory(ctx, {
+          slot,
+          oldSessionId: targetId,
+          oldTitle: baseTitle,
+          title,
+          titleSuffix: cfg.rotateTitleSuffix,
+          cwd: info.cwd,
+          presetId,
+          reasons: decision.reasons,
+        })
+      } catch (e) {
+        created = { ok: false, code: 'E_FACTORY_THREW', error: String((e && e.message) || e) }
+      }
+      if (created === null || typeof created !== 'object' || created.ok !== true || typeof created.sessionId !== 'string' || created.sessionId === '' || created.sessionId === targetId) {
+        const err = { at: new Date().toISOString(), slot, old: targetId, code: String((created && created.code) || 'E_FACTORY'), error: String((created && created.error) || 'factory 未返回新 sessionId') }
+        state.sessionRotateFails += 1
+        state.lastRotateError = err
+        rotationLast.set(slot, { at: Date.now(), ok: false })
+        logLine('SLIM-ROTATE-FAIL ' + slot + ' ' + targetId + ' :: ' + err.code + ' ' + err.error)
+        return { ok: false, ...err }
+      }
+      // CAS：只把 map 从 targetId 改到新 id；若期间已被人工/别的实例改指，则不覆盖。
+      let map = {}
+      try { map = JSON.parse(readIfExists(MAP) || '{}') } catch (e) { map = {} }
+      if (map === null || typeof map !== 'object' || Array.isArray(map)) map = {}
+      if (map.slots === null || typeof map.slots !== 'object' || Array.isArray(map.slots)) map.slots = {}
+      if (map.slots[slot] !== targetId) {
+        const err = { at: new Date().toISOString(), slot, old: targetId, new: created.sessionId, code: 'E_MAP_MOVED', error: 'session-map 槽位已不是旧 id（外部换手？），不覆盖' }
+        state.sessionRotateFails += 1
+        state.lastRotateError = err
+        rotationLast.set(slot, { at: Date.now(), ok: false })
+        logLine('SLIM-ROTATE-ABORT ' + slot + ' ' + targetId + ' :: ' + err.code + ' (new=' + created.sessionId + ' 未接入)')
+        return { ok: false, ...err }
+      }
+      const atIso = new Date().toISOString()
+      const reasonText = decision.reasons.map((r) => r.detail).join('；')
+      try { writeFileSync(MAP + '.bak-before-relay-slim-rotate-' + Date.now(), JSON.stringify(map, null, 1) + '\n', 'utf8') } catch (e) {}
+      const oldMeta = map.slots_meta !== null && typeof map.slots_meta === 'object' && typeof map.slots_meta[slot] === 'string' ? map.slots_meta[slot] : ''
+      map.slots[slot] = created.sessionId
+      if (map.slots_meta === null || typeof map.slots_meta !== 'object' || Array.isArray(map.slots_meta)) map.slots_meta = {}
+      map.slots_meta[slot] = (oldMeta !== '' ? oldMeta + ' ｜ ' : '')
+        + '**relay-slim 自动换新（' + atIso + '）**：旧 ' + targetId + ' → 新 ' + created.sessionId
+        + '；原因 ' + reasonText + '；预设 ' + presetId + '；回滚：把 slots.' + slot + ' 改回旧 id 并重启（旧会话未删，可恢复）'
+      let mapWritten = false
+      try {
+        const tmp = MAP + '.tmp-relay-slim-' + process.pid
+        writeFileSync(tmp, JSON.stringify(map, null, 1) + '\n', 'utf8')
+        try { renameSync(tmp, MAP); mapWritten = true } catch (e1) {
+          try { writeFileSync(MAP, JSON.stringify(map, null, 1) + '\n', 'utf8'); mapWritten = true } catch (e2) { mapWritten = false }
+          try { rmSync(tmp, { force: true }) } catch (e3) {}
+        }
+      } catch (e) { mapWritten = false }
+      if (!mapWritten) {
+        const err = { at: atIso, slot, old: targetId, new: created.sessionId, code: 'E_MAP_WRITE', error: 'session-map 写入失败' }
+        state.sessionRotateFails += 1
+        state.lastRotateError = err
+        rotationLast.set(slot, { at: Date.now(), ok: false })
+        logLine('SLIM-ROTATE-FAIL ' + slot + ' ' + targetId + ' :: E_MAP_WRITE')
+        return { ok: false, ...err }
+      }
+      slimState.slots[slot] = {
+        sessionId: created.sessionId,
+        rounds: 0,
+        injectedChars: 0,
+        stateRefs: {},
+        createdAt: atIso,
+        rotatedAt: atIso,
+        title: created.title || title,
+        preset: created.preset || presetId,
+        cwd: info.cwd,
+      }
+      slimState.rotations.push({
+        at: atIso,
+        slot,
+        oldSessionId: targetId,
+        newSessionId: created.sessionId,
+        title: created.title || title,
+        preset: created.preset || presetId,
+        trigger,
+        reasons: decision.reasons,
+      })
+      writeSlimState(slimState)
+      state.sessionRotations += 1
+      state.lastRotation = { at: atIso, slot, old: targetId, new: created.sessionId, title: created.title || title, reasons: decision.reasons.map((r) => r.code), trigger }
+      if (created.schedule && created.schedule.attempted === false) {
+        logLine('SLIM-ROTATE-SCHEDULE-SKIP ' + slot + ' ' + targetId + ' -> ' + created.sessionId + ' :: 根作用域无 schedule 服务，未继承定时任务' + (slot === 'U' || slot === 'A' ? '（U/A 本应被 factory 拒绝，请检查）' : ''))
+      }
+      rotationLast.set(slot, { at: Date.now(), ok: true })
+      logLine('SLIM-ROTATE ' + slot + ' ' + targetId + ' -> ' + created.sessionId + ' :: ' + reasonText + ' preset=' + (created.preset || presetId) + ' trigger=' + trigger)
+      step('slim-rotate ' + slot + ' ' + targetId + ' -> ' + created.sessionId)
+      return { ok: true, sessionId: created.sessionId, slot, old: targetId }
+    }
+    void run().catch((e) => {
+      state.sessionRotateFails += 1
+      const err = { at: new Date().toISOString(), slot, old: targetId, code: 'E_ROTATE_THROW', error: String((e && e.message) || e) }
+      state.lastRotateError = err
+      rotationLast.set(slot, { at: Date.now(), ok: false })
+      logLine('SLIM-ROTATE-THROW ' + slot + ' ' + targetId + ' :: ' + err.error)
+    }).finally(() => { rotationInFlight.delete(slot) })
+  }
+  /** 投递前闸门：换新中或达到阈值 ⇒ true（本轮 defer，不投旧会话）。失败冷却期内返回 false（继续投，不卡队列）。 */
+  const rotationGate = (slot, targetId) => {
+    if (cfg.sessionRotate !== true) return false
+    if (!Array.isArray(cfg.rotateSlots) || cfg.rotateSlots.includes(slot) === false) return false
+    if (typeof targetId !== 'string' || targetId === '' || targetId.startsWith('session-pending-')) return false
+    if (rotationInFlight.has(slot)) { state.rotationDeferred += 1; return true }
+    if (rotationCooling(slot)) return false
+    const slimState = readSlimState()
+    const stats = rotationStatsOf(slot, targetId, slimState)
+    const decision = decideSessionRotation({
+      rounds: stats.rounds,
+      contextTokens: stats.contextTokens,
+      contextChars: stats.contextChars,
+      stateRefCounts: stats.stateRefCounts,
+    }, cfg)
+    if (decision.action === 'rotate') {
+      state.rotationDeferred += 1
+      startRotation(slot, targetId, decision, 'pre-delivery')
+      return true
+    }
+    return false
+  }
+  /** 后台每 tick 检查：只对「relay 连续会话」（slim state 存在且 sessionId 匹配）生效。 */
+  const rotationTick = (slots) => {
+    if (cfg.sessionRotate !== true) return
+    if (!Array.isArray(cfg.rotateSlots) || cfg.rotateSlots.length === 0) return
+    const slimState = readSlimState()
+    for (const [slot, targetId] of Object.entries(slots || {})) {
+      if (cfg.rotateSlots.includes(slot) === false) continue
+      if (typeof targetId !== 'string' || targetId === '' || targetId.startsWith('session-pending-')) continue
+      if (rotationInFlight.has(slot) || rotationCooling(slot)) continue
+      const st = slimState.slots[slot]
+      if (st === undefined || st === null || st.sessionId !== targetId) continue
+      const stats = rotationStatsOf(slot, targetId, slimState)
+      const decision = decideSessionRotation({
+        rounds: stats.rounds,
+        contextTokens: stats.contextTokens,
+        contextChars: stats.contextChars,
+        stateRefCounts: stats.stateRefCounts,
+      }, cfg)
+      if (decision.action === 'rotate') startRotation(slot, targetId, decision, 'background')
+    }
+  }
+  const recordSlotDelivery = (slot, targetId, text, body) => {
+    if (cfg.sessionRotate !== true) return
+    if (!Array.isArray(cfg.rotateSlots) || cfg.rotateSlots.includes(slot) === false) return
+    if (typeof targetId !== 'string' || targetId === '') return
+    try {
+      const slimState = readSlimState()
+      const st = slotStateOf(slimState, slot, targetId)
+      const info = sessionInfoOf(targetId, slot, st)
+      if (info.title !== '') st.title = info.title
+      if (info.cwd !== '') st.cwd = info.cwd
+      if (info.preset !== '') st.preset = info.preset
+      st.rounds = (Number(st.rounds) || 0) + 1
+      st.injectedChars = (Number(st.injectedChars) || 0) + String(text === undefined || text === null ? '' : text).length
+      st.stateRefs = bumpStateRefCounts(st.stateRefs, extractStateFileRefs(body))
+      st.lastAt = new Date().toISOString()
+      writeSlimState(slimState)
+    } catch (e) { logLine('SLIM-RECORD-FAIL ' + slot + ' :: ' + ((e && e.message) || String(e))) }
   }
 
   /** 收据的类别（SENT / FAIL / INBOX / 其他），用于启动恢复时只 park 真正已投出的件。 */
@@ -1016,6 +1843,8 @@ export function apply(ctx, config = {}) {
     let map = {}
     try { map = JSON.parse(readIfExists(MAP) || '{}') } catch (e) { map = {} }
     const slots = (map && map.slots) || {}
+    // v0.8.0：先按上一轮统计决定是否换新；换新进行中时，下面投递循环会 defer 对应 slot（原件留盘）。
+    rotationTick(slots)
     wakeColdSlots(slots)
     const selfId = slots[cfg.self] || slots[map.self] || undefined
     const crashSlotToken = String(cfg.crashSlot || '')
@@ -1071,7 +1900,7 @@ export function apply(ctx, config = {}) {
       // 其它槽位仍走 P1-1 附件卡片路径，行为不变。
       const isIso = m[1].toUpperCase() === 'ISO'
       const parsed = parseAttachmentBlock(body)
-      const text = isIso ? isoMentionTextOf(body) : parsed.text
+      const legacyText = isIso ? isoMentionTextOf(body) : parsed.text
       const attachments = isIso ? [] : parsed.attachments
       let preSaved
       if (!isIso && attachments.length > 0) {
@@ -1083,6 +1912,10 @@ export function apply(ctx, config = {}) {
       const autoSlotInfo = autoTaskId === null ? null : parseAutoDispatchSlot(body)
       const autoTargetId = autoSlotInfo === null ? undefined : slots[autoSlotInfo.slot]
       const autoParent = autoTaskId === null ? null : dispatchParentOf(autoTaskId)
+      // v0.8.0：换新进行中/达到阈值 ⇒ 本轮不投这个 slot（原件留在 outbox，下一 tick 重新判）；
+      // 必须在 ledgerClaim 之前做，否则 skipped 会留下 pending 台账。
+      const gateSlot = autoSlotInfo !== null && autoTargetId !== undefined ? autoSlotInfo.slot : m[1]
+      if (rotationGate(gateSlot, slots[gateSlot])) continue
       let targetSlot = m[1]
       let targetId = targetIdDefault
       let autoMeta = null
@@ -1123,12 +1956,31 @@ export function apply(ctx, config = {}) {
           state.autoDispatchErrors += 1
         }
       }
+      // v0.8.0 relay-slim：默认只注入极简 Delta + 原件指针；ISO/迁移旧开关保持原样。
+      const srcBytes = (() => { try { return statSync(join(DIR.outbox, fname)).size } catch (e) { return 0 } })()
+      const srcSha = fileSha(join(DIR.outbox, fname))
+      const pointer = { path: join(DIR.sent, fname), bytes: srcBytes, sha16: srcSha.slice(0, 16) }
+      let text = legacyText
+      if (!isIso && cfg.slim === true) {
+        text = buildSlimInjection({
+          kind: 'outbox',
+          fileName: fname,
+          body: parsed.text,
+          targetSlot: targetSlot,
+          pointer: pointer,
+          discipline: cfg.slimDiscipline === false ? '' : RELAY_SLIM_FIXED,
+        })
+        state.slimDeliveries += 1
+      } else {
+        state.slimLegacy += 1
+      }
       const mid = targetId
         ? stableMessageIdOf('outbox', fname, targetId, text + '\u0003' + attachmentsFingerprint(attachments))
         : null
       const r = targetId ? deliver(targetId, text, mid, preSaved) : { ok: false, reason: 'no-session-for-slot ' + targetSlot }
       if (r.ok) {
         state.sent += 1
+        recordSlotDelivery(targetSlot, targetId, text, body)
         writeReceipt('outbox-' + fname, 'SENT -> ' + targetSlot + ' sha256=' + fileSha(join(DIR.outbox, fname))
           + (isIso ? ' attachments=0' : (attachments.length > 0 ? ' attachments=' + attachments.length : '')) + '\n')
         clearRetryMeta(fname)
@@ -1215,9 +2067,27 @@ export function apply(ctx, config = {}) {
       const body = readIfExists(join(DIR.inbox, fname))
       if (!body) continue
       if (!selfId) { logLine('INBOX-NO-SELF ' + fname); continue }
+      // v0.8.0：self 槽位换新中/达阈值 ⇒ 本轮不投（原件留 inbox，下一 tick 重新判）。
+      if (rotationGate(cfg.self, selfId)) continue
       // P1-1：回函件同样支持显式附件块（证据 PNG/HTML）；未就绪则留到下一 tick。
       const parsed = parseAttachmentBlock(body)
-      const text = '[relay] 收到回函文件 ' + fname + '\n\n' + parsed.text
+      let text
+      if (cfg.slim === true) {
+        const srcBytes = (() => { try { return statSync(join(DIR.inbox, fname)).size } catch (e) { return 0 } })()
+        const srcSha = fileSha(join(DIR.inbox, fname))
+        text = buildSlimInjection({
+          kind: 'inbox',
+          fileName: fname,
+          body: parsed.text,
+          targetSlot: cfg.self,
+          pointer: { path: join(DIR.sent, fname), bytes: srcBytes, sha16: srcSha.slice(0, 16) },
+          discipline: cfg.slimDiscipline === false ? '' : RELAY_SLIM_FIXED,
+        })
+        state.slimDeliveries += 1
+      } else {
+        text = '[relay] 收到回函文件 ' + fname + '\n\n' + parsed.text
+        state.slimLegacy += 1
+      }
       let preSaved
       if (parsed.attachments.length > 0) {
         preSaved = ensureAttachments(parsed.attachments)
@@ -1227,6 +2097,7 @@ export function apply(ctx, config = {}) {
       const r = deliver(selfId, text, mid, preSaved)
       if (r.ok) {
         state.inbox += 1
+        recordSlotDelivery(cfg.self, selfId, text, body)
         writeReceipt(key, 'INBOX -> ' + cfg.self + ' sha256=' + fileSha(join(DIR.inbox, fname))
           + (parsed.attachments.length > 0 ? ' attachments=' + parsed.attachments.length : '') + '\n')
         clearRetryMeta(fname)
@@ -1366,7 +2237,12 @@ export function apply(ctx, config = {}) {
   const teamRetries = new Map()
   const runTeamDelivery = async (fname, body, route, team, leadId, leadAgent) => {
     try {
-      const workerMessage = '[A 回函直投 · 非用户决策/U 验收]\n' + body
+      const teamBytes = (() => { try { return statSync(join(DIR.outbox, fname)).size } catch (e) { return 0 } })()
+      const teamSha = fileSha(join(DIR.outbox, fname))
+      const teamPointer = { path: join(DIR.sent, fname), bytes: teamBytes, sha16: teamSha.slice(0, 16) }
+      const workerMessage = cfg.slim === true
+        ? buildSlimInjection({ kind: 'team', fileName: fname, body, pointer: teamPointer, discipline: cfg.slimDiscipline === false ? '' : RELAY_SLIM_FIXED })
+        : '[A 回函直投 · 非用户决策/U 验收]\n' + body
       await team.sendMessage(leadAgent, {
         target: route.worker,
         content: [{ type: 'text', text: workerMessage }],
@@ -1385,14 +2261,20 @@ export function apply(ctx, config = {}) {
       state.teamFails = (state.teamFails || 0) + 1
       logLine('TEAM-FAIL ' + fname + ' worker=' + route.worker + ' :: ' + reason + ' -> fallback U')
       let fb = { ok: false, reason: 'no-live-lead' }
+      let fbText = body
       try {
         const uAgent = ctx.agents.get(leadId)
         if (uAgent !== undefined) {
-          const mid = stableMessageIdOf('outbox', fname, leadId, body)
-          fb = deliver(leadId, body, mid)
+          if (cfg.slim === true) {
+            const fbPointer = { path: join(DIR.sent, fname), bytes: (() => { try { return statSync(join(DIR.outbox, fname)).size } catch (e) { return 0 } })(), sha16: fileSha(join(DIR.outbox, fname)).slice(0, 16) }
+            fbText = buildSlimInjection({ kind: 'team', fileName: fname, body, targetSlot: 'U', pointer: fbPointer, discipline: cfg.slimDiscipline === false ? '' : RELAY_SLIM_FIXED })
+          }
+          const mid = stableMessageIdOf('outbox', fname, leadId, fbText)
+          fb = deliver(leadId, fbText, mid)
         }
       } catch (fe) { fb = { ok: false, reason: 'fallback-threw:' + String(fe && fe.message ? fe.message : fe) } }
       if (fb.ok) {
+        recordSlotDelivery('U', leadId, fbText, body)
         writeReceipt('outbox-' + fname, 'SENT -> U(fallback) sha256=' + fileSha(join(DIR.outbox, fname)) + ' worker=' + route.worker + '\n')
         state.teamFallbacks = (state.teamFallbacks || 0) + 1
         teamRetries.delete(fname)
@@ -1424,6 +2306,8 @@ export function apply(ctx, config = {}) {
     const slots = (map && map.slots) || {}
     const leadId = slots[cfg.teamLeadSlot || 'U']
     if (typeof leadId !== 'string' || leadId === '') return
+    // v0.8.0：U 换新中/达阈值 ⇒ team 直投也等下一 tick（避免旧 U 与新 U 双写）。
+    if (rotationGate(cfg.teamLeadSlot || 'U', leadId)) return
     const team = teamServiceOf()
     if (team === undefined || typeof team.sendMessage !== 'function') return
     const leadAgent = ctx.agents.get(leadId)
@@ -1504,6 +2388,8 @@ export function apply(ctx, config = {}) {
   logLine('START base=' + BASE + ' self=' + cfg.self + ' crashSlot=' + cfg.crashSlot
     + ' quietMs=' + cfg.crashQuietMs + ' maxHoldMs=' + cfg.crashMaxHoldMs + ' pollMs=' + cfg.pollMs
     + ' autoWake=' + cfg.autoWake + ' wakeCooldownMs=' + cfg.wakeCooldownMs + ' wakeMinAgeMs=' + cfg.wakeMinAgeMs
+    + ' slim=' + cfg.slim + ' slimDiscipline=' + cfg.slimDiscipline + ' sessionRotate=' + cfg.sessionRotate
+    + ' rotateSlots=' + (Array.isArray(cfg.rotateSlots) ? cfg.rotateSlots.join(',') : String(cfg.rotateSlots))
     + ' receipts=' + done.size)
   step('watcher registered')
 }
